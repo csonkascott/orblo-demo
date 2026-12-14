@@ -1,10 +1,9 @@
 /* Orblo sample: the onboarding stage. A port of the orbital map in docs/design/onboarding-orbit (Orblo repo).
-   Orb reads the site, asks four short questions, and gathers the first good fits. Everything it "finds" is sample data.
+   Orb reads the site, asks short questions in three parts, and gathers the first good fits. Everything it "finds" is sample data.
    The map is decoration: hidden from screen readers, takes no clicks, and holds one still frame with reduced motion. */
 window.OrbitStage = (function () {
   'use strict';
   const D = window.OB;
-  const STEPS = ['YOUR SITE', 'WHAT YOU SELL', 'WHO BUYS', 'GOOD FITS', 'YOUR PLAN'];
   const CLUSTERS = [
     { id: 'site', label: 'your site/', tint: 'teal' },
     { id: 'sell', label: 'what you sell/', tint: 'ocean' },
@@ -44,7 +43,7 @@ window.OrbitStage = (function () {
   const centre = { cluster: 'centre', at: ORIGIN };
   const alias = (id) => (id === 'where' ? 'buys' : id);
 
-  let root, canvas, ctx, logEl, pipe, stepEl, onDone = function () {};
+  let root, canvas, ctx, logEl, stepEl, onDone = function () {};
   const state = { step: 0, still: matchMedia('(prefers-reduced-motion: reduce)').matches || /[?&]still\b/.test(location.search), angle: 0.6, t: 0, last: performance.now(), gather: null, colours: {}, light: false, shift: { x: 0, y: 0 }, restY: 0.42, running: false, open: false };
   const orb = { from: ORIGIN, ctrl: ORIGIN, to: 'centre', start: 0, dur: 1, at: ORIGIN, trail: [] };
 
@@ -202,98 +201,212 @@ window.OrbitStage = (function () {
       }));
     });
   }
-  function paintPipe(at) { pipe.innerHTML = STEPS.map((name, i) => '<li class="' + (i < at ? 'done' : i === at ? 'now' : '') + '">' + name + '<span class="sr">' + (i < at ? ', done' : i === at ? ', now' : '') + '</span></li>').join(''); }
 
-  const answers = { sell: new Set(), buys: new Set(), use: new Set(), goal: '', plan: 'Pro, $99 a month' };
-  const chip = (group, label, hint) => {
-    const on = answers[group] instanceof Set ? answers[group].has(label) : answers[group] === label;
-    return '<button type="button" class="chip" data-group="' + group + '" data-label="' + esc(label) + '" aria-pressed="' + on + '"><b>' + esc(label) + '</b>' + (hint ? '<small>' + esc(hint) + '</small>' : '') + '</button>';
+  // The questions, in three parts, as the real welcome asks them. Two answers are required; the rest can be skipped.
+  const O = D.ONBOARD;
+  const CHAPTERS = ['What you sell', 'Who buys it', 'Timing and focus'];
+  const Q = {
+    site: { ch: 0, title: 'What\'s your website?', why: 'I\'ll read it first, so you type less and I never guess.' },
+    offer: { ch: 0, req: true, title: 'What do you sell?', why: '' },
+    buyers: { ch: 0, req: true, title: 'Who usually buys from you?', why: 'This decides where I look.', options: O.buyers },
+    industries: { ch: 1, max: 3, title: 'What types of businesses buy from you?', why: 'The next questions follow what you pick here.', options: O.industries },
+    where: { ch: 1, title: 'Where are they?', why: 'I look in the United States and Canada for now.', options: O.where },
+    signals: { ch: 2, max: 4, title: 'What change tells you a business needs you soon?', why: 'Every note opens with a real, dated change like this.', options: O.signals }
   };
-  const fitBadge = (fit) => fit === 'strong' ? '<em class="good">Strong fit</em>' : '<em class="possible">Possible fit</em>';
-  const SCREENS = [
-    () => '<p class="eyebrow">Step 1 of 5</p><h1>Do you have a website? Orb can read it first, so you type less.</h1><p class="why">Orb reads your own words first, so it never guesses.</p>' +
-      '<label for="st-site">Your website</label><input id="st-site" type="url" inputmode="url" autocomplete="url" value="' + esc(D.ME.site) + '" spellcheck="false">' +
-      '<div class="actions"><button type="button" class="go" data-next="read">Read my site</button><button type="button" class="quiet" data-next="skip">I do not have one yet</button></div>' +
-      '<p class="note">In the sample, Orb reads a made up site. Nothing is sent to anyone.</p>',
-    () => '<p class="eyebrow">Step 2 of 5</p><h1>What do you sell?</h1><p class="why">This is the first thing a good match needs. Pick what is true. Choices marked From your site came from your own pages.</p>' +
-      '<div class="chips">' + D.ONBOARD.sell.map((c) => chip('sell', c.label, c.site ? 'From your site' : '')).join('') + '</div>' +
-      '<div class="actions"><button type="button" class="go" data-next="go">Next</button><button type="button" class="quiet" data-next="back">Back</button></div>',
-    () => '<p class="eyebrow">Step 3 of 5</p><h1>Who buys it?</h1><p class="why">Orb looks for businesses like these, near where you work.</p>' +
-      '<div class="chips">' + D.ONBOARD.buys.map((c) => chip('buys', c.label, c.site ? 'From your site' : '')).join('') + '</div>' +
-      '<div class="actions"><button type="button" class="go" data-next="go">Next</button><button type="button" class="quiet" data-next="back">Back</button></div>',
-    () => '<p class="eyebrow">Step 4 of 5</p><h1>How do you want to use orblo, and what would make it a win?</h1><p class="why">So Orb puts the right thing first each morning.</p>' +
-      '<div class="chips">' + D.ONBOARD.use.map((c) => chip('use', c)).join('') + '</div>' +
-      '<p class="label">In the next 90 days</p><div class="chips">' + D.ONBOARD.goal.map((c) => chip('goal', c)).join('') + '</div>' +
-      '<div class="actions"><button type="button" class="go" data-next="go">Find good fits</button><button type="button" class="quiet" data-next="back">Back</button></div>',
-    () => '<p class="eyebrow">Building your first results</p><h1>Orb is finding where your circle and theirs overlap.</h1><p class="why">Your first companies, each with the reason it fits. The email and the DM wait until you send them.</p>',
-    () => '<p class="eyebrow">Ready</p><h1>Your first good fits.</h1><p class="note">Sample. Every name here is made up.</p>' +
-      '<div class="fits">' + D.FOUND.filter((f) => f.fit).map((f) => '<div class="fit"><b>' + esc(f.name) + '</b><span>' + esc(f.signals[0].text) + '. Seen in ' + (f.signals[0].kind === 'Their site' ? 'their own news' : f.signals[0].kind === 'City licence' ? 'a city licence' : f.signals[0].kind === 'Job post' ? 'a job post' : 'local news') + '.</span>' + fitBadge(f.fit) + '</div>').join('') + '</div>' +
-      '<p class="label">Start a 7 day free trial</p><div class="chips">' + chip('plan', 'Solo, $49 a month') + chip('plan', 'Pro, $99 a month', 'Most popular') + chip('plan', 'Team, $199 a month') + '</div>' +
-      '<div class="actions"><button type="button" class="go" data-next="trial">Start my 7 day free trial</button><button type="button" class="quiet" data-next="look">Look around first</button></div>' +
-      '<p class="note">Card required in the real app. Nothing goes out until you send it yourself.</p>'
+  const FLOW = ['site', 'offer', 'buyers', 'industries', 'where', 'signals', 'review', 'build', 'ready'];
+  const ASKED = FLOW.filter((id) => Q[id]);
+  const fresh = () => ({ siteRead: false, offer: '', buyers: '', industries: new Set(), where: '', signals: new Set(), interval: 'month', plan: 'pro', built: 0 });
+  let answers = fresh();
+  const PLANS = [
+    { id: 'solo', name: 'Solo', month: 49, year: 490, points: ['Ten new local accounts every morning', 'One new search a day', 'Ten email lookups a day'] },
+    { id: 'pro', name: 'Pro', month: 99, year: 990, points: ['Up to twenty new accounts a day', 'Three new searches a day', 'Thirty email lookups a day'] },
+    { id: 'team', name: 'Team', month: 199, year: 1990, seats: 'Up to 5 seats', points: ['One shared pipeline for up to five people', 'Up to twenty new accounts a day', 'Three new searches a day'] }
   ];
-  let timer = 0;
-  function show(at) {
-    state.step = at; stepEl.classList.add('leaving'); clearTimeout(timer);
-    setTimeout(() => {
-      stepEl.innerHTML = SCREENS[at](); stepEl.classList.remove('leaving');
-      const h = stepEl.querySelector('h1'); h.tabIndex = -1; h.focus({ preventScroll: true });
-    }, state.still || fast ? 0 : 280);
-    paintPipe(Math.min(at, 3) + (at >= 5 ? 1 : 0));
-    if (at === 0) { sendOrb('centre'); say(['> waiting for your website']); }
-    if (at === 1) { grow('sell', 0.4); sendOrb('sell'); say(['> working out what you sell', 'marked: 3 choices from your site']); }
-    if (at === 2) { grow('buys', 0.4); grow('where', 0.4); sendOrb('buys'); say(['> narrowing who buys', 'marked: 3 choices from your site']); }
-    if (at === 3) { sendOrb('where'); say(['> noting how you want to work']); }
-    if (at === 4) {
-      CLUSTERS.forEach((c) => grow(c.id)); sendOrb('fits'); state.gather = performance.now();
-      say(D.ONBOARD.buildLog);
-      timer = setTimeout(() => show(5), state.still || fast ? 900 : 8000);
-    }
-    if (at === 5) { sendOrb('fits'); say(['> ready. you send, never Orb']); }
+  const SHARED = ['People who fit what you sell, and why each one fits', 'A plan for each person: an email, and a DM you copy'];
+
+  const siteTag = '<span class="st-from">From your site</span>';
+  function picked(id, label) { const v = answers[id]; return v instanceof Set ? v.has(label) : v === label; }
+  function choice(id, o, kind) {
+    const on = picked(id, o.id || o.label);
+    return '<button type="button" class="' + kind + '" data-q="' + id + '" data-v="' + esc(o.id || o.label) + '" aria-pressed="' + on + '"><b>' + esc(o.label) + '</b>' +
+      (o.detail ? '<small>' + esc(o.detail) + '</small>' : '') + (o.site && answers.siteRead && kind === 'opt' ? siteTag : '') + (o.site && answers.siteRead && kind === 'chip' ? '<small>From your site</small>' : '') + '</button>';
   }
-  // Choices marked From your site start picked, the way the real welcome marks them.
-  function preselect() {
-    D.ONBOARD.sell.forEach((c) => { if (c.site) answers.sell.add(c.label); });
-    D.ONBOARD.buys.forEach((c) => { if (c.site) answers.buys.add(c.label); });
-    answers.use.add('Find new customers'); answers.goal = 'My first customers';
+  function progress(id) {
+    const q = Q[id];
+    return '<ol class="st-prog" aria-label="Progress">' + CHAPTERS.map((name, c) => {
+      const mine = ASKED.filter((k) => Q[k].ch === c); const pos = mine.indexOf(id);
+      const fill = c < q.ch ? 1 : c > q.ch ? 0 : (pos + 1) / mine.length;
+      return '<li class="' + (c === q.ch ? 'now' : c < q.ch ? 'done' : '') + '"' + (c === q.ch ? ' aria-current="step"' : '') + '><span class="st-prog-bar" aria-hidden="true"><i style="width:' + Math.round(fill * 100) + '%"></i></span>' +
+        '<span class="st-prog-name">' + esc(name) + (c === q.ch ? ' <small>' + (pos + 1) + ' of ' + mine.length + '</small>' : '') + '</span></li>';
+    }).join('') + '</ol>';
+  }
+  function labelOf(id, v) { const o = (Q[id].options || []).find((x) => (x.id || x.label) === v); return o ? o.label : v; }
+  function sheet() {
+    const rows = [];
+    if (answers.siteRead) rows.push(['Your site', D.ME.site]);
+    if (answers.offer.trim()) rows.push(['You sell', answers.offer.trim()]);
+    if (answers.buyers) rows.push(['Who buys', labelOf('buyers', answers.buyers)]);
+    if (answers.industries.size) rows.push(['Types', Array.from(answers.industries).join(', ')]);
+    if (answers.where) rows.push(['Where', labelOf('where', answers.where)]);
+    if (answers.signals.size) rows.push(['Timing', Array.from(answers.signals).join(', ')]);
+    if (!rows.length) return '';
+    return '<section class="st-sheet" aria-labelledby="st-sheet-h"><h2 id="st-sheet-h">What I have so far</h2><dl>' + rows.map((r) => '<div><dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd></div>').join('') + '</dl>' +
+      '<p class="note">Only what you\'ve told me. I never fill in the gaps.</p></section>';
+  }
+  function ready(id) { return id === 'offer' ? answers.offer.trim().length > 1 : id === 'buyers' ? !!answers.buyers : true; }
+  function question(id) {
+    const q = Q[id]; const last = ASKED[ASKED.length - 1] === id; let body = '';
+    if (id === 'site') {
+      body = '<label for="st-site">Your website</label><input id="st-site" type="url" inputmode="url" autocomplete="url" value="' + esc(D.ME.site) + '" spellcheck="false">' +
+        '<div class="actions"><button type="button" class="go" data-next="read">Read my site</button><button type="button" class="quiet" data-next="nosite">I don\'t have one yet</button></div>' +
+        '<p class="note">In the sample, Orb reads a made up site. Nothing is sent to anyone.</p>';
+    } else if (id === 'offer') {
+      body = '<label for="st-offer">In a few words, what is it?</label><input id="st-offer" type="text" autocomplete="off" placeholder="For example: route planning software for small fleets" value="' + esc(answers.offer) + '">' +
+        (answers.siteRead ? '<button type="button" class="opt opt-line" data-fill="offer">From your site: ' + esc(O.offer) + '</button>' : '');
+    } else if (id === 'buyers') {
+      body = '<div class="opts" role="group" aria-label="' + esc(q.title) + '">' + q.options.map((o) => choice(id, o, 'opt')).join('') + '</div>';
+    } else {
+      const site = answers.siteRead && q.options.some((o) => o.site);
+      body = (q.max ? '<p class="st-pick" id="st-pick">Pick up to ' + q.max + '.</p>' : '') +
+        (site && id === 'industries' ? '<p class="note">Your site mentions these, so they\'re first. Pick them only if they\'re true.</p>' : '') +
+        '<div class="chips" role="group" aria-label="' + esc(q.title) + '">' + q.options.map((o) => choice(id, o, 'chip')).join('') + '</div>';
+    }
+    const acts = id === 'site' ? '' : '<div class="actions"><button type="button" class="go" data-next="next"' + (ready(id) ? '' : ' disabled') + '>' + (last ? 'Review my answers' : 'Next') + '</button>' +
+      '<button type="button" class="quiet" data-next="back">Back</button>' + (q.req ? '' : '<button type="button" class="quiet" data-next="skip">Skip</button>') + '</div>';
+    return progress(id) + '<section class="st-card"><p class="eyebrow">' + (q.req ? 'Required' : 'Optional') + '</p><h2 class="st-q">' + esc(q.title) + '</h2>' + (q.why ? '<p class="why">' + esc(q.why) + '</p>' : '') + body + acts + '</section>' + sheet();
+  }
+  function lines() {
+    const ind = Array.from(answers.industries); const sig = Array.from(answers.signals); const where = O.where.find((o) => o.label === answers.where);
+    return [
+      { k: 'Who', v: ind.length ? ind.join(', ') : answers.buyers === 'people' ? 'People and households' : 'Any business that could use what you sell', why: ind.length ? 'You picked these types of business.' : 'You did not pick a type of business, so this search is wide.' },
+      { k: 'What they need', v: answers.offer.trim() || 'Not set', why: 'This is what you sell, so it\'s the first thing a good match needs.' },
+      { k: 'Where', v: where ? where.says : 'Anywhere in the United States and Canada', why: where ? 'You picked this.' : 'You did not say where, so I look in the United States and Canada for now.' },
+      { k: 'When', v: sig.length ? sig.join(', ') : 'Any recent, dated change', why: 'Every note opens with a real, dated change like this.' }
+    ];
+  }
+  function review() {
+    const quoted = answers.siteRead ? '<section class="st-card"><h2 class="st-h3">About your business</h2><p class="note">Quoted from your site. Check each line.</p><dl class="st-lines">' +
+      O.quoted.map((r) => '<div><dt>' + esc(r.k) + '</dt><dd>' + esc(r.v) + '<span class="st-why">From ' + esc(r.from) + ': "' + esc(r.quote) + '"</span></dd></div>').join('') + '</dl></section>' : '';
+    return '<p class="st-lede">Here\'s what I understood from your ' + (answers.siteRead ? 'site' : 'answers') + '. Change anything that\'s off. Nothing is sent, and no search starts, until you say so.</p>' +
+      '<section class="st-card"><h2 class="st-q">Who you\'re looking for</h2><dl class="st-lines">' + lines().map((r) => '<div><dt>' + esc(r.k) + '</dt><dd><b>' + esc(r.v) + '</b><span class="st-why">Why: ' + esc(r.why) + '</span></dd></div>').join('') + '</dl></section>' +
+      quoted + '<div class="actions"><button type="button" class="go" data-next="find">Looks right, find companies</button><button type="button" class="quiet" data-next="back">Back</button></div>';
+  }
+  function builtItems() {
+    return O.built.map((b) => {
+      const done = answers.built >= b.at; const word = done ? 'Ready' : b.wait || 'Up next';
+      return '<li class="' + (done ? 'is-ready' : '') + '"><span><b>' + esc(b.name) + '</b><small>' + esc(b.sub) + '</small></span><em>' + esc(word) + '</em></li>';
+    }).join('');
+  }
+  function build() {
+    return '<section class="st-card"><h2 class="st-q">Finding where your circle and theirs overlap</h2><p class="why">Your company, your voice, who to look for</p>' +
+      '<ul class="st-built">' + builtItems() + '</ul><p class="note">Most of it\'s ready at once, from your answers. Nothing is sent. Every email and DM waits for you to send it.</p></section>';
+  }
+  const money = (n) => '$' + n.toLocaleString('en-US').replace(',', '');
+  function readyScreen() {
+    const fits = D.FOUND.filter((f) => f.fit);
+    const year = answers.interval === 'year'; const plan = PLANS.find((p) => p.id === answers.plan);
+    return '<section class="st-card st-ready"><h2 class="st-q">Bringing people into your circle</h2><p>I found ' + fits.length + ' companies worth a note.</p>' +
+      '<p class="why">Each one comes with the reason it fits, and a note for you to review. Nothing goes out until you send it.</p>' +
+      '<h3 class="st-h3">Your first customers</h3><div class="fits">' + fits.map((f) => '<div class="fit"><b>' + esc(f.name) + '</b><span>' + esc(f.signals[0].text) + '. Seen in ' + (f.signals[0].kind === 'Their site' ? 'their own news' : f.signals[0].kind === 'City licence' ? 'a city licence' : f.signals[0].kind === 'Job post' ? 'a job post' : 'local news') + '.</span>' + (f.fit === 'strong' ? '<em class="good">Strong fit</em>' : '<em class="possible">Possible fit</em>') + '</div>').join('') + '</div>' +
+      '<p class="note">Sample. Every name here is made up.</p></section>' +
+      '<section class="st-card"><h3 class="st-q">Start your 7 day free trial</h3><p>Every plan includes a home for your customers and your coach.</p><ul class="st-shared">' + SHARED.map((p) => '<li>' + esc(p) + '</li>').join('') + '</ul>' +
+      '<div class="st-toggle" role="group" aria-label="Billing"><button type="button" data-interval="month" aria-pressed="' + !year + '">Monthly</button><button type="button" data-interval="year" aria-pressed="' + year + '">Yearly, save 17%</button></div>' +
+      '<div class="opts" role="group" aria-label="Plan">' + PLANS.map((p) => '<button type="button" class="opt plan" data-plan="' + p.id + '" aria-pressed="' + (p.id === answers.plan) + '"><span class="plan-top"><b>' + p.name + '</b>' + (p.id === 'pro' ? '<span class="st-from">Most popular</span>' : '') + '<span class="plan-price">' + money(year ? p.year : p.month) + ' USD a ' + (year ? 'year' : 'month') + '</span></span>' +
+        (year ? '<small>about $' + Math.round(p.year / 12) + ' a month, billed yearly</small>' : '') + (p.seats ? '<small>' + p.seats + '</small>' : '') + '<small>' + p.points.map(esc).join('. ') + '.</small></button>').join('') + '</div>' +
+      '<p class="st-then">7 days free, then ' + money(year ? plan.year : plan.month) + ' a ' + (year ? 'year' : 'month') + '.</p>' +
+      '<div class="actions"><button type="button" class="go" data-next="trial">Start my 7 day free trial</button><button type="button" class="quiet" data-next="look">Look around first</button></div>' +
+      '<p class="note">Card required. Cancel before your trial ends and you won\'t be charged. Checkout is not part of the sample.</p></section>';
+  }
+
+  let timer = 0; const builds = [];
+  function paint() {
+    const id = FLOW[state.step];
+    stepEl.innerHTML = Q[id] ? question(id) : id === 'review' ? review() : id === 'build' ? build() : readyScreen();
+    subEl.hidden = !Q[id];
+  }
+  function show(at) {
+    state.step = at; const id = FLOW[at]; stepEl.classList.add('leaving'); clearTimeout(timer); builds.splice(0).forEach(clearTimeout);
+    setTimeout(() => {
+      paint(); stepEl.classList.remove('leaving'); panel.scrollTop = 0;
+      const h = stepEl.querySelector('h2'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
+    }, state.still || fast ? 0 : 280);
+    if (id === 'site') { sendOrb('centre'); say(['> waiting for your website']); }
+    if (id === 'offer') { grow('sell', 0.3); sendOrb('sell'); say(['> working out what you sell']); }
+    if (id === 'buyers') { grow('buys', 0.3); sendOrb('buys'); say(['> narrowing who buys']); }
+    if (id === 'industries') { sendOrb('buys'); if (answers.siteRead) say(['marked: 1 choice from your site']); }
+    if (id === 'where') { grow('where', 0.5); sendOrb('where'); }
+    if (id === 'signals') { sendOrb('sell'); say(['> noting timing and focus']); }
+    if (id === 'review') { sendOrb('centre'); say(['> checking what you told me']); }
+    if (id === 'build') {
+      answers.built = 0; CLUSTERS.forEach((c) => grow(c.id)); sendOrb('fits'); state.gather = performance.now();
+      say(O.buildLog);
+      const tick = state.still || fast ? 150 : 1800;
+      [1, 2, 3].forEach((n) => builds.push(setTimeout(() => { answers.built = n; const list = FLOW[state.step] === 'build' && stepEl.querySelector('.st-built'); if (list) list.innerHTML = builtItems(); }, tick * n)));
+      timer = setTimeout(() => show(FLOW.indexOf('ready')), state.still || fast ? 900 : 8000);
+    }
+    if (id === 'ready') { sendOrb('fits'); say(['> ready. nothing goes out without you']); }
+  }
+  function sync() {
+    const id = FLOW[state.step]; const go = stepEl.querySelector('[data-next="next"]');
+    if (go) go.disabled = !ready(id);
+    const list = stepEl.querySelector('.st-sheet'); const html = sheet();
+    if (list) { if (html) list.outerHTML = html; else list.remove(); } else if (html) stepEl.insertAdjacentHTML('beforeend', html);
   }
   function onClick(event) {
-    const pick = event.target.closest('.chip'); const next = event.target.closest('[data-next]');
-    if (pick) {
-      const group = pick.getAttribute('data-group'); const label = pick.getAttribute('data-label');
-      if (answers[group] instanceof Set) { if (answers[group].has(label)) answers[group].delete(label); else answers[group].add(label); pick.setAttribute('aria-pressed', String(answers[group].has(label))); }
-      else { answers[group] = label; stepEl.querySelectorAll('[data-group="' + group + '"]').forEach((item) => item.setAttribute('aria-pressed', String(item === pick))); }
-      const target = { sell: 'sell', buys: label.indexOf('Near') === 0 ? 'where' : 'buys', use: 'where', goal: 'fits' }[group];
-      if (target && pick.getAttribute('aria-pressed') === 'true') { grow(target, Math.min(1, 0.4 + 0.2 * ((answers[group].size) || 1))); if (!state.still) pulse(target); }
+    const opt = event.target.closest('[data-q]'); const next = event.target.closest('[data-next]');
+    const fill = event.target.closest('[data-fill]'); const plan = event.target.closest('[data-plan]'); const interval = event.target.closest('[data-interval]');
+    if (fill) { answers.offer = O.offer; const input = stepEl.querySelector('#st-offer'); input.value = O.offer; input.focus(); pulse('sell'); grow('sell', 0.8); sync(); return; }
+    if (plan) { answers.plan = plan.getAttribute('data-plan'); stepEl.querySelectorAll('[data-plan]').forEach((b) => b.setAttribute('aria-pressed', String(b === plan))); const p = PLANS.find((x) => x.id === answers.plan); const year = answers.interval === 'year'; stepEl.querySelector('.st-then').textContent = '7 days free, then ' + money(year ? p.year : p.month) + ' a ' + (year ? 'year' : 'month') + '.'; return; }
+    if (interval) { answers.interval = interval.getAttribute('data-interval'); paint(); const b = stepEl.querySelector('[data-interval="' + answers.interval + '"]'); if (b) b.focus(); return; }
+    if (opt) {
+      const id = opt.getAttribute('data-q'); const v = opt.getAttribute('data-v'); const q = Q[id];
+      if (answers[id] instanceof Set) {
+        if (answers[id].has(v)) answers[id].delete(v);
+        else if (answers[id].size < q.max) answers[id].add(v);
+        const pick = stepEl.querySelector('#st-pick'); if (pick) pick.textContent = answers[id].size >= q.max ? 'You picked ' + q.max + '. Unpick one to change it.' : 'Pick up to ' + q.max + '.';
+        opt.setAttribute('aria-pressed', String(answers[id].has(v)));
+      } else {
+        answers[id] = answers[id] === v && !q.req ? '' : v;
+        stepEl.querySelectorAll('[data-q="' + id + '"]').forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute('data-v') === answers[id])));
+      }
+      const target = { buyers: 'buys', industries: 'buys', where: 'where', signals: 'sell' }[id];
+      if (target && opt.getAttribute('aria-pressed') === 'true') { grow(target, Math.min(1, 0.4 + 0.2 * ((answers[id].size) || 1))); if (!state.still) pulse(target); }
+      sync(); return;
     }
     if (!next) return;
     const kind = next.getAttribute('data-next');
     if (kind === 'back') return show(state.step - 1);
     if (kind === 'read') {
-      next.disabled = true; grow('site'); sendOrb('site'); say(D.ONBOARD.readLog); preselect();
+      next.disabled = true; grow('site'); sendOrb('site'); say(O.readLog); answers.siteRead = true;
       timer = setTimeout(() => show(1), state.still || fast ? 600 : 5000); return;
     }
-    if (kind === 'skip') { say(['> no website. asking instead']); return show(1); }
+    if (kind === 'nosite') { answers.siteRead = false; say(['> no website. asking instead']); return show(1); }
+    if (kind === 'skip') { const id = FLOW[state.step]; answers[id] = answers[id] instanceof Set ? new Set() : ''; return show(state.step + 1); }
+    if (kind === 'find') return show(FLOW.indexOf('build'));
     if (kind === 'trial' || kind === 'look') {
       say([kind === 'trial' ? '> checkout is not part of the sample' : '> opening Today. fits saved']);
       return setTimeout(() => onDone(kind), fast ? 50 : 700);
     }
     show(state.step + 1);
   }
+  function onInput(event) {
+    if (event.target.id === 'st-offer') { answers.offer = event.target.value; sync(); }
+  }
+  function onKey(event) {
+    if (event.key === 'Enter' && event.target.id === 'st-offer' && ready('offer')) { event.preventDefault(); show(state.step + 1); }
+  }
 
+  let panel, subEl;
   function mount(el, done) {
     root = el; onDone = done || onDone;
     root.innerHTML = '<canvas aria-hidden="true"></canvas>' +
-      '<header class="st-brand st-veil"><b>orbl<i>o</i></b><span>Your business, taking shape</span>' +
-      '<div class="st-legend" aria-hidden="true"><span><i class="l-ocean"></i>What you sell</span><span><i class="l-teal"></i>Your site and good fits</span><span><i class="l-slate"></i>Who buys</span></div></header>' +
-      '<div class="st-bar" role="group" aria-label="Sample controls"><span class="st-tag">Sample</span><span class="st-step">Step 1 of 7: Onboarding</span><button type="button" class="st-theme" data-act="theme">Light or dark</button><a class="st-skip" href="#/today">Skip for now</a></div>' +
+      '<header class="st-brand st-veil"><b>orbl<i>o</i></b></header>' +
+      '<div class="st-bar" role="group" aria-label="Sample controls"><span class="st-tag">Sample</span><span class="st-step">Step 1 of 7: Onboarding</span><button type="button" class="st-theme" data-act="theme">Light or dark</button></div>' +
       '<aside class="st-log st-veil" aria-live="polite"><h2>Orb, working</h2><div class="st-lines"></div></aside>' +
-      '<p class="st-thesis st-veil">orb should learn your business, not guess it.</p>' +
-      '<ol class="st-pipe st-veil" aria-label="Progress"></ol>' +
-      '<main class="st-panel st-veil" id="stage-main"><div class="st-step-body"></div></main>';
+      '<main class="st-panel st-veil" id="stage-main"><header class="st-head"><div><h1>' + esc(O.title) + '</h1><p class="st-sub">' + esc(O.sub) + '</p></div><a class="st-skip" href="#/today">Skip for now</a></header><div class="st-step-body"></div></main>';
     canvas = root.querySelector('canvas'); ctx = canvas.getContext('2d');
-    logEl = root.querySelector('.st-lines'); pipe = root.querySelector('.st-pipe'); stepEl = root.querySelector('.st-step-body');
-    stepEl.addEventListener('click', onClick);
+    logEl = root.querySelector('.st-lines'); stepEl = root.querySelector('.st-step-body'); panel = root.querySelector('.st-panel'); subEl = root.querySelector('.st-sub');
+    stepEl.addEventListener('click', onClick); stepEl.addEventListener('input', onInput); stepEl.addEventListener('keydown', onKey);
     addEventListener('resize', fit);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) loop(); });
   }
@@ -302,11 +415,11 @@ window.OrbitStage = (function () {
     if (!logEl.children.length) show(0);
     loop();
   }
-  function close() { state.open = false; clearTimeout(timer); }
+  function close() { state.open = false; clearTimeout(timer); builds.splice(0).forEach(clearTimeout); }
   function restart() {
-    run += 1; queue = Promise.resolve(); clearTimeout(timer); logEl.innerHTML = '';
+    run += 1; queue = Promise.resolve(); clearTimeout(timer); builds.splice(0).forEach(clearTimeout); logEl.innerHTML = '';
     nodes.forEach((node) => { node.born = -1; node.lit = 0; }); orb.at = ORIGIN; orb.trail = []; state.gather = null;
-    answers.sell.clear(); answers.buys.clear(); answers.use.clear(); answers.goal = '';
+    answers = fresh();
     if (state.open) show(0);
   }
   return { mount: mount, open: open, close: close, restart: restart, recolour: function () { if (root) readColours(); } };

@@ -12,34 +12,61 @@ window.OB = (function () {
   };
 
   // ---------- Onboarding: what Orb reads, asks and finds ----------
+  // Choices marked site came from the sample site. They are marked, never picked for you.
   const ONBOARD = {
-    readLog: ['> reading your homepage', 'read: cremaworks.example/', 'read: /services', 'read: /about', 'found: 3 services you mention', 'found: who you say you serve'],
-    sell: [
-      { label: 'A service I do for them', site: true },
-      { label: 'Something I make or supply' },
-      { label: 'Software or an app' },
-      { label: 'Lessons, coaching or classes' },
-      { label: 'Espresso machine servicing', site: true },
-      { label: 'Emergency repairs', site: true }
+    title: 'Let\'s find your first customers',
+    sub: 'About 3 minutes. Only 2 answers are required, and you can skip the rest.',
+    readLog: ['> reading your homepage', 'read: cremaworks.example/', 'read: /services', 'read: /about', 'found: 3 lines about your business'],
+    offer: 'Espresso machine servicing and repair for cafes',
+    buyers: [
+      { id: 'businesses', label: 'Businesses', detail: 'Shops, offices, clinics, companies', site: true },
+      { id: 'people', label: 'People and households', detail: 'Individuals buying for themselves' },
+      { id: 'both', label: 'Both', detail: 'A mix of the two' }
     ],
-    buys: [
+    industries: [
       { label: 'Restaurants and cafes', site: true },
       { label: 'Hotels, venues and events' },
       { label: 'Shops and retail' },
-      { label: 'Bakeries', site: true },
-      { label: 'Offices' },
-      { label: 'Near Vancouver', site: true }
+      { label: 'Gyms, salons and studios' },
+      { label: 'Clinics and dental offices' },
+      { label: 'Law, accounting and other offices' }
     ],
-    use: ['Find new customers', 'Win back past customers', 'Plan what to say to each one', 'Keep track of who I have written to'],
-    goal: ['My first customers', 'More meetings', 'Try a new type of customer'],
-    buildLog: ['> saving who to look for', '> looking for good fits nearby', 'read: 14 public pages', 'found: 3 fits with dated reasons', '> planning each one: email and DM'],
+    where: [
+      { label: 'Near me', detail: 'Vancouver, from your site', site: true, says: 'Vancouver and a short drive around it' },
+      { label: 'A few cities, provinces or states', says: 'A few cities you name' },
+      { label: 'All of the United States and Canada', says: 'Anywhere in the United States and Canada' }
+    ],
+    signals: [
+      { label: 'Opening a new location', site: true },
+      { label: 'New menu or brunch launch' },
+      { label: 'Hiring a baker or kitchen staff' },
+      { label: 'New owner or reopening' },
+      { label: 'Extended hours' },
+      { label: 'Not sure, show me any recent change' }
+    ],
+    // Quoted from the sample site on the review screen. Each line says where it came from.
+    quoted: [
+      { k: 'What you sell', v: 'Espresso machine servicing and repair', from: 'cremaworks.example/services', quote: 'We service and repair espresso machines for independent cafes.' },
+      { k: 'Who buys it', v: 'Independent cafes and bakeries', from: 'cremaworks.example/about', quote: 'Most of our customers are independent cafes and bakeries in Vancouver.' },
+      { k: 'Good timing', v: 'A second site opening', from: 'cremaworks.example/about', quote: 'Most of our customers call us the week a second site opens.' }
+    ],
+    buildLog: ['> saving who to look for', '> looking for good fits', 'read: 14 public pages', 'found: 3 fits with dated reasons', '> writing the first brief'],
+    // What the build screen lists, and when each part turns Ready (in steps of the build).
+    built: [
+      { name: 'Your company', sub: 'Saved to your company profile', at: 0 },
+      { name: 'Your voice', sub: 'Defaults for now, change them any time', at: 0 },
+      { name: 'Who to look for', sub: 'Your saved search', at: 1 },
+      { name: 'Pipeline', sub: 'Your deals live here', at: 0 },
+      { name: 'First companies', sub: 'Your first look, it keeps going after this', at: 2 },
+      { name: 'First brief', sub: 'Written for the first strong fit', at: 3, wait: 'Waits for a strong fit' },
+      { name: 'Coach', sub: 'Keeps your goal in view', at: 0 }
+    ],
     // What the onboarding writes into About you. Each line says where it came from.
     learned: [
-      { k: 'You sell', v: 'Espresso machine servicing and emergency repairs', from: 'From your site, cremaworks.example/services' },
-      { k: 'To', v: 'Independent cafes, bakeries and restaurants', from: 'From your site, then your pick' },
-      { k: 'Where', v: 'Vancouver, a short drive', from: 'Your pick' },
-      { k: 'Good timing', v: 'A new location, a new machine, or a new team behind the bar', from: 'From your site: "most of our customers call us the week a second site opens"' },
-      { k: 'Win in 90 days', v: 'My first customers', from: 'Your pick' }
+      { k: 'You sell', v: 'Espresso machine servicing and repair for cafes', from: 'From your site, cremaworks.example/services' },
+      { k: 'Who buys it', v: 'Businesses: restaurants and cafes', from: 'Your pick. Your site mentions cafes' },
+      { k: 'Where', v: 'Vancouver and a short drive around it', from: 'Your pick' },
+      { k: 'Good timing', v: 'Opening a new location', from: 'Your pick. Your site says "most of our customers call us the week a second site opens"' }
     ]
   };
 
@@ -68,7 +95,7 @@ window.OB = (function () {
         { kind: 'City licence', text: 'Business licence issued for 3120 Main Street', date: '2026-10-21', src: 'vancouver-opendata.example/licences/41877', quote: 'Licence issued. Harbour Street Cafe Ltd. 3120 Main St. Restaurant, class 1.' },
         { kind: 'Job post', text: 'Hiring four baristas and a shift lead for Main Street', date: '2026-11-03', src: 'jobs.lever.example/harbourstreetcafe', quote: 'We are hiring four baristas and a shift lead for our new Main Street location. Training starts the week of the 23rd.' }
       ],
-      whyNow: 'A second cafe means a second espresso machine to keep running, with a new team behind it. The licence came through on Oct 21, the opening is set for late November, and they are hiring the people who will use the machine.'
+      whyNow: 'A second cafe means a second espresso machine to keep running, with a new team behind it. The licence came through on 21 Oct, the opening is set for late November, and they are hiring the people who will use the machine.'
     },
     { id: 'kits', name: 'Kits Coffee Bar', place: 'Kitsilano', left: 'Closed for renovation until spring. Nobody to write to yet.' },
     {
@@ -94,25 +121,28 @@ window.OB = (function () {
     { id: 'diner', name: 'Main Street Diner', place: 'Riley Park', left: 'The only reason is a job post from March. Older than 60 days.' }
   ];
 
-  // ---------- Enrichment: find the right person, then a work email ----------
+  // ---------- Research: find the right person and a work email ----------
   const PEOPLE = [
-    { id: 'maria', name: 'Maria Lopez', role: 'Owner', why: 'Most senior. In a cafe this size, the owner books repairs.' },
-    { id: 'james', name: 'James Chen', role: 'General manager', why: 'Runs the floor day to day. A good second name.' },
+    { id: 'maria', name: 'Maria Lopez', role: 'Owner', why: 'Owner, matches who you sell to.' },
+    { id: 'james', name: 'James Chen', role: 'General manager', why: 'Runs the floor day to day.' },
     { id: 'priya', name: 'Priya Shah', role: 'Shift lead', why: 'Uses the machine every day, but does not decide.' }
   ];
-  // Each step is something Orblo really runs. FullEnrich does not say which provider found what, so neither does Orblo.
+  // Each step is something Orblo really runs. The contact lookup does not say which provider found what, so neither does Orblo.
   const WATERFALL = [
-    { id: 'past', step: 'Looked up before', source: 'Orblo', note: 'Not found. This is the first lookup for Maria.', status: 'none', results: [] },
-    { id: 'people', step: 'Who works there', source: 'FullEnrich', note: '3 people, most senior first, ranked by who you sell to.', status: 'found', credits: 0.75,
-      results: [{ label: 'Owner', value: 'Maria Lopez', quality: 'usable', detail: 'Picked' }, { label: 'General manager', value: 'James Chen', quality: 'unknown', detail: 'Next best' }, { label: 'Shift lead', value: 'Priya Shah', quality: 'unknown', detail: 'Does not decide' }] },
-    { id: 'email', step: 'Work email', source: 'FullEnrich', note: 'Found. The most likely address is first.', status: 'found', credits: 1,
-      results: [{ label: 'Work email', value: 'maria@harbourstreetcafe.example', quality: 'usable', detail: 'Deliverable' }, { label: 'Work email', value: 'm.lopez@harbourstreetcafe.example', quality: 'risky', detail: 'Catch all. May not reach her' }] },
-    { id: 'phone', step: 'Company phone', source: 'Their website', note: 'From their contact page. Orblo never looks up a personal phone.', status: 'found',
-      results: [{ label: 'Company phone', value: '604 555 0143', quality: 'usable', detail: 'harbourstreetcafe.example/contact' }] }
+    { id: 'people', step: 'Who works there', source: 'Contact lookup', status: 'found',
+      results: [{ value: 'Owner', quality: 'unknown' }, { value: 'General manager', quality: 'unknown' }, { value: 'Shift lead', quality: 'unknown' }] },
+    { id: 'fit', step: 'Best fit for you', source: 'Orblo', status: 'found',
+      results: [{ value: 'Owner, matches who you sell to.', quality: 'usable' }, { value: 'General manager', quality: 'unknown' }, { value: 'Shift lead', quality: 'unknown' }] },
+    { id: 'phone', step: 'Public business phone', source: 'Their website', status: 'found',
+      results: [{ value: 'Phone found, listed on their site. 604 555 0143', quality: 'unknown', icon: 'phone' }] },
+    { id: 'site', step: 'People on their own site', source: 'Their website', status: 'found',
+      results: [{ value: 'Their about page names Maria Lopez as the owner.', quality: 'unknown' }] },
+    { id: 'email', step: 'Work email for Maria Lopez', source: 'Contact lookup', status: 'found',
+      results: [{ value: 'Email found, deliverable. maria@harbourstreetcafe.example', quality: 'usable', icon: 'mail' }, { value: 'Email found, catch all. m.lopez@harbourstreetcafe.example', quality: 'risky', icon: 'mail' }] }
   ];
-  const ENRICH_SUMMARY = { credits: 1.75, left: 18 };
+  const ENRICH_SUMMARY = { most: 1.5, credits: 1.5, left: 18, perDay: 20 };
 
-  // ---------- Research: the pages Enrich saves, and the brief written only from them ----------
+  // ---------- Research: the pages research saves, and the brief written only from them ----------
   const SOURCES = [
     { n: 1, title: 'News: our second cafe', url: 'harbourstreetcafe.example/news', date: '2026-10-28', excerpt: 'Our second cafe opens on Main Street in late November. Same beans, same team spirit, twice the counter.' },
     { n: 2, title: 'Business licence, 3120 Main St', url: 'vancouver-opendata.example/licences/41877', date: '2026-10-21', excerpt: 'Licence issued. Harbour Street Cafe Ltd. Restaurant, class 1.' },
@@ -127,7 +157,7 @@ window.OB = (function () {
       { text: 'A new team will learn the new machine from scratch.', cite: 3 }
     ] },
     whyNow: [
-      { text: 'Licence for the Main Street site issued Oct 21.', cite: 2 },
+      { text: 'Licence for the Main Street site issued 21 Oct.', cite: 2 },
       { text: 'Opening set for late November. Training starts the week of the 23rd.', cite: 3 }
     ],
     who: [
@@ -146,13 +176,13 @@ window.OB = (function () {
   // ---------- Outreach ----------
   const DRAFTS = {
     email: {
-      label: 'Email',
+      label: 'Email', switchTo: 'Switch to a direct message',
       subject: 'Main Street opening',
       body: 'Hi Maria,\n\nI saw your second cafe opens on Main Street later this month, and that training starts the week of the 23rd.\n\nA new machine with a new team often needs a few small adjustments in its first weeks. I service espresso machines for cafes in Mount Pleasant and could look it over during that first week.\n\nWould a free check during your first week be useful?\n\nScott\nCrema Works, cremaworks.example\nIf this is not for you, reply "no thanks" and I will not write again.',
       fact: 'second cafe opens on Main Street'
     },
     dm: {
-      label: 'DM',
+      label: 'Direct message', switchTo: 'Switch to email',
       subject: '',
       body: 'Hi Maria, I saw your second cafe opens on Main Street this month. I service espresso machines in Mount Pleasant. Would a free check during your first week be useful?',
       fact: 'second cafe opens on Main Street'
@@ -191,11 +221,6 @@ window.OB = (function () {
   const NEW_DEAL = { id: 'd-harbour', name: 'Harbour Street Cafe', contact: 'Maria Lopez, owner', amount: 2600, stage: 'talk', days: 0, next: 'First week check on the 26th' };
   const WIN_LEARN = 'Orblo will look harder for cafes opening a second site. "Did they open a new location?" led to this win, so it moves up your questions.';
 
-  const TODAY_FEW = [
-    { id: 'harbour', name: 'Harbour Street Cafe', why: 'Second cafe opens on Main Street in late November', when: '2026-10-28', fit: 'strong' },
-    { id: 'tideline', name: 'Tideline Bistro', why: 'Hiring two baristas for weekend brunch', when: '2026-11-05', fit: 'strong' },
-    { id: 'granville', name: 'Granville Bakehouse', why: 'Licence amended to add a coffee counter', when: '2026-11-02', fit: 'possible' }
-  ];
   const TASKS = [
     { t: 'Follow up with Emma Wilson', d: 'Sent 6 days ago, no reply. Bring one new thing: the visit time that suits her.', b: 'Due today' },
     { t: 'Send Ravi Patel the service plan', d: 'Promised on Tuesday\'s call.', b: 'Due today' },
@@ -245,12 +270,28 @@ window.OB = (function () {
       ], keep: 'Each note should be worth reading even if they never saw the one before it.' }
   ];
 
-  // Ask Orb: questions with answers that cite what Orblo saved. Scripted for the sample.
-  const ORB = [
-    { q: 'Why is Harbour Street a strong fit?', a: 'Two kinds of dated reason line up with what you sell. Their own news says a second cafe opens in late November, and the city issued the licence on Oct 21. They are also hiring the team who will use the new machine.', cites: ['harbourstreetcafe.example/news', 'vancouver-opendata.example/licences/41877', 'jobs.lever.example/harbourstreetcafe'] },
-    { q: 'Who should I write to next?', a: 'Tideline Bistro. Their first coffee bar opens with weekend brunch this month, and they are hiring baristas who know a two group machine. I have not found a person there yet, so start with Find the right person.', cites: ['kitsdaily.example/food/tideline-brunch', 'tidelinebistro.example/careers'] },
-    { q: 'What is still missing on Harbour Street?', a: 'I could not find who services their first machine today, which machine the new site will use, or whether Maria or James books repairs. Those make good questions if she writes back. I will not guess them.', cites: [] }
+  // Discover: why a skip was off, and ideas for finding buyers. Each idea says which answer it came from.
+  const SKIP_REASONS = ['Wrong size', 'Wrong place', 'Wrong industry', 'Not a fit for another reason', 'Already know them'];
+  const IDEAS = [
+    { id: 'hours', kind: 'A moment to watch for', title: 'Extended hours', why: 'Longer hours mean more shots a day on the same machine. Your search does not look for this yet.', ground: 'From your site: "a machine pulling shots fourteen hours a day needs a check every quarter"' },
+    { id: 'hotels', kind: 'Another type of buyer', title: 'Hotels, venues and events', why: 'Hotel lobbies and event venues run espresso machines too. Your search does not look at them yet.', ground: 'From your site: "we look after the machines in two hotel lobbies downtown"' }
   ];
 
-  return { SAMPLE_DAY, REPLY_DAY, ME, ONBOARD, QUESTIONS, LOOK_STEPS, FOUND, PEOPLE, WATERFALL, ENRICH_SUMMARY, SOURCES, RESEARCH_LOG, BRIEF, DRAFTS, TRY_LINE, PRACTICE, REPLY, STAGES, DEALS, NEW_DEAL, WIN_LEARN, TODAY_FEW, TASKS, LEADS, WEEK, GUIDES, ORB };
+  // Ask Orb: scripted questions with answers. Each link opens what the answer used. Missing things are said, never guessed.
+  const ORB = {
+    home: [
+      { q: 'What should I do first today?', a: 'Write the note to Harbour Street Cafe. You kept it, and the reason is fresh: their second cafe opens on Main Street in late November [1]. Then the follow up to Emma Wilson, which is due today [2].', links: [{ label: 'Harbour Street Cafe', href: '#/accounts/harbour' }, { label: 'Leads', href: '#/leads' }],
+        replied: { a: 'Answer Maria Lopez first. She asked what the first week check costs and named the 26th [1]. Then the follow up to Emma Wilson, which is due today [2].', links: [{ label: 'Maria Lopez', href: '#/leads/maria' }, { label: 'Today', href: '#/today' }] },
+        later: { a: 'The follow up to Emma Wilson is due today, 6 days after your note [1]. Then send Ravi Patel the service plan you promised on Tuesday\'s call [2].', links: [{ label: 'Today', href: '#/today' }, { label: 'Leads', href: '#/leads' }] } },
+      { q: 'Who looks most worth my time?', a: 'Harbour Street Cafe, then Tideline Bistro. Both have two kinds of dated reason. Granville Bakehouse has one so far, so it can wait [1].', links: [{ label: 'Discover', href: '#/discover' }] },
+      { q: 'How do I write a good first message?', a: 'Open with the one dated thing that changed on their side, say why it matters to them, and ask one small question. Keep it short enough to read on a phone [1].', links: [{ label: 'Writing a first line that\'s about them', href: '#/guides/first-line' }] }
+    ],
+    lead: [
+      { q: 'Why is now a good time to write to them?', a: 'Their second cafe opens on Main Street in late November [1], the city issued the licence on 21 Oct [2], and they are hiring the team who will use the new machine [3]. A new machine with a new team is when service matters most.', links: [{ label: 'News: our second cafe', src: 1 }, { label: 'Business licence, 3120 Main St', src: 2 }, { label: 'Barista and shift lead, Main Street', src: 3 }] },
+      { q: 'What should my first line be?', a: 'Start with the opening: "I saw your second cafe opens on Main Street later this month." It comes from their own news page [1], so it is true, and only true of them.', links: [{ label: 'News: our second cafe', src: 1 }] },
+      { q: 'What if they say how much?', a: 'Give a number or a range first, then one line on what it covers. Your company profile has no price saved yet, so add one before she asks. I will not guess it.', links: [] }
+    ]
+  };
+
+  return { SAMPLE_DAY, REPLY_DAY, ME, ONBOARD, QUESTIONS, LOOK_STEPS, FOUND, PEOPLE, WATERFALL, ENRICH_SUMMARY, SOURCES, RESEARCH_LOG, BRIEF, DRAFTS, TRY_LINE, PRACTICE, REPLY, STAGES, DEALS, NEW_DEAL, WIN_LEARN, TASKS, LEADS, WEEK, GUIDES, ORB, SKIP_REASONS, IDEAS };
 })();

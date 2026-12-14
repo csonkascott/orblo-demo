@@ -9,20 +9,21 @@
   const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const fast = /[?&]fast\b/.test(location.search);
   const wait = function (ms) { return new Promise(function (r) { setTimeout(r, fast ? 20 : reduced ? Math.min(ms, 150) : ms); }); };
+  const WIDE = '(min-width: 1180px)';
 
   // ---------- state ----------
   function fresh() {
     return {
       onboarded: false,
-      look: 'idle', lookStep: 0, found: [], decisions: {}, open: { harbour: true },
-      people: 'none', wf: 0, email: 'none',
-      lead: 'none', enriched: 0, logStep: 0,
-      tab: 'email', drafts: JSON.parse(JSON.stringify(D.DRAFTS)), copied: false, sent: false,
+      look: 'idle', lookStep: 0, found: [], decisions: {}, skipFor: null, open: { harbour: true }, ideas: {},
+      people: 'none', wf: 0,
+      lead: 'none', logStep: 0, enriched: 0, onePass: false, busy: false,
+      tab: 'email', drafts: JSON.parse(JSON.stringify(D.DRAFTS)), copied: false, sent: false, menu: false, practiceOpen: false,
       practice: { mood: '', answer: '', noticed: null },
       nextConfirmed: false, dealStarted: false,
       deals: D.DEALS.map(function (d) { return Object.assign({}, d); }), won: false,
-      openSteps: { enrich: false, brief: true, draft: true },
-      orbAsked: []
+      openSteps: { research: false, brief: false },
+      orbOpen: false, orb: { home: [], lead: [] }, orbThinking: false, folds: {}
     };
   }
   let S = fresh();
@@ -41,7 +42,8 @@
     if (n === 1) return 'yesterday';
     return n + ' days ago';
   }
-  function niceDate(date) { return new Date(date + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }); }
+  // Days read as the app writes them: 21 Oct.
+  function niceDate(date) { return new Date(date + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).replace('Sept', 'Sep'); }
   function longDate(date) { return new Date(date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }); }
   function money(n) { return '$' + n.toLocaleString('en-US'); }
   function badge(tone, text, dot) { return '<span class="badge badge-' + tone + '">' + (dot === false ? '' : '<span class="badge-dot"></span>') + esc(text) + '</span>'; }
@@ -63,6 +65,7 @@
     copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
     page: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>',
     mail: '<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M4.5 7l7.5 6 7.5-6"/>',
+    phone: '<path d="M6.5 3.5h3l1.5 4-2 1.5a11 11 0 0 0 6 6l1.5-2 4 1.5v3a2 2 0 0 1-2 2A16 16 0 0 1 4.5 5.5a2 2 0 0 1 2-2z"/>',
     reply: '<path d="M10 8L5 12.5 10 17"/><path d="M5.5 12.5H14a5 5 0 0 1 5 5v1"/>',
     close: '<path d="M6 6l12 12M18 6L6 18"/>',
     dot: '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>'
@@ -74,23 +77,28 @@
     return '<svg class="rings rings-' + (mode || 'static') + '" width="22" height="16" viewBox="0 0 22 16" aria-hidden="true" focusable="false"><circle class="ring-a" cx="7.5" cy="8" r="5.6" fill="none" stroke-width="1.8"/><circle class="ring-b" cx="14.5" cy="8" r="5.6" fill="none" stroke-width="1.8"/></svg>';
   }
 
+  // A toast can carry a link or an Undo, as the app's do. Those stay up longer so there is time to reach them.
   let toastTimer = 0;
-  function toast(msg) {
+  function toast(msg, acts) {
     const t = $('#toast');
-    t.textContent = msg; t.classList.add('show');
+    t.innerHTML = '<span>' + esc(msg) + '</span>' + (acts || []).map(function (a) {
+      return a.href ? '<a href="' + a.href + '">' + esc(a.label) + '</a>' : '<button type="button" data-act="' + a.act + '" data-id="' + esc(a.id || '') + '">' + esc(a.label) + '</button>';
+    }).join('');
+    t.classList.add('show'); t.classList.toggle('has-acts', !!(acts && acts.length));
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.classList.remove('show'); }, fast ? 800 : 4200);
+    toastTimer = setTimeout(function () { t.classList.remove('show'); }, fast ? 800 : acts && acts.length ? 8000 : 4200);
   }
+  function hideToast() { clearTimeout(toastTimer); $('#toast').classList.remove('show'); }
 
-  // ---------- the guided path: four parts of Orblo, seven steps ----------
+  // ---------- the guided path: seven steps ----------
   const STEPS = [
-    { part: 'Onboarding', route: 'welcome', title: 'Tell Orb about your business', hint: 'Orb reads your site, marks the choices it found there, and asks four short questions. Then it builds your first good fits.', done: function () { return S.onboarded; } },
-    { part: 'Discover', route: 'discover', title: 'Find companies worth writing to', hint: 'Press Look now. Each company shows up with dated, linked reasons and answers to your own questions. Keep Harbour Street Cafe.', done: function () { return S.decisions.harbour === 'keep'; } },
-    { part: 'Enrichment', route: 'accounts/harbour', title: 'Find the right person', hint: 'Press Find the right person, then Get work email for Maria. Each step of the lookup shows what ran and what it cost.', done: function () { return S.email === 'found'; } },
-    { part: 'Enrichment', route: 'leads/maria', title: 'Research and brief', hint: 'Enrich saves a few public pages. The brief is written only from them, and every line links back. What it could not find, it says.', done: function () { return ['briefed', 'drafting', 'drafted'].indexOf(S.lead) >= 0; } },
-    { part: 'Outreach', route: 'leads/maria', title: 'Write it, check it, send it yourself', hint: 'Write the draft. Open From their side and Practice a reply. Try adding a meeting ask to see the checks catch it. Then copy it and mark it sent.', done: function () { return S.sent; } },
-    { part: 'Customers (CRM)', route: 'today', title: 'The reply lands on the record', hint: 'Maria wrote back. Orblo reads her reply and suggests a next step. Confirm it, then start a deal.', done: function () { return S.dealStarted; } },
-    { part: 'Customers (CRM)', route: 'pipeline', title: 'Close it', hint: 'Move Harbour Street Cafe to Won. A win teaches Discover which questions to ask first.', done: function () { return S.won; } }
+    { part: 'Onboarding', route: 'welcome', title: 'Tell Orb about your business', hint: 'Orb reads your site and marks what it found there, but picks nothing for you. Two answers are required. Then it builds your first companies.', done: function () { return S.onboarded; } },
+    { part: 'Discover', route: 'discover', title: 'Find companies worth writing to', hint: 'Press Look now. Each company comes with dated, linked reasons and answers to your own questions. Keep Harbour Street Cafe.', done: function () { return S.decisions.harbour === 'keep'; } },
+    { part: 'Research', route: 'accounts/harbour', title: 'Find the right person', hint: 'Press Find the right person. Each step of the lookup shows what ran and what it cost. Then save Maria as a lead.', done: function () { return S.lead !== 'none'; } },
+    { part: 'Research', route: 'leads/maria', title: 'Research and write', hint: 'One press reads a few public pages, writes the brief only from them, then writes the note. Every line links back, and what it could not find, it says.', done: function () { return S.lead === 'drafted'; } },
+    { part: 'The note', route: 'leads/maria', title: 'Check it, copy it, send it yourself', hint: 'Open From their side. Under More, try a meeting ask to see the checks catch it. Then copy the note and mark it as sent.', done: function () { return S.sent; } },
+    { part: 'Customers', route: 'today', title: 'The reply lands on the record', hint: 'Maria wrote back. Orblo reads her reply and suggests a next step. Confirm it, then start a deal.', done: function () { return S.dealStarted; } },
+    { part: 'Customers', route: 'pipeline', title: 'Close it', hint: 'Move Harbour Street Cafe to Won. A win teaches Discover which questions to ask first.', done: function () { return S.won; } }
   ];
   function currentStep() {
     for (let i = 0; i < STEPS.length; i++) if (!STEPS[i].done()) return i;
@@ -104,7 +112,7 @@
     }).join('');
     const tag = '<span class="ribbon-tag">Sample</span><ol class="ribbon-dots" aria-label="Sample steps">' + dots + '</ol>';
     if (i >= STEPS.length) {
-      return '<div class="ribbon-in">' + tag + '<p class="ribbon-text"><b>That is the whole loop.</b> Onboard, find, enrich, write, send it yourself, and track it to won. Click around, or start over.</p>' +
+      return '<div class="ribbon-in">' + tag + '<p class="ribbon-text"><b>That is the whole loop.</b> Onboard, find, research, write, send it yourself, and track it to won. Click around, or start over.</p>' +
         '<button class="btn sm" type="button" data-act="reset">Start over</button></div>';
     }
     const s = STEPS[i];
@@ -126,37 +134,57 @@
   ];
   function nav(route) {
     const base = route.split('/')[0];
-    const map = { accounts: 'discover' };
+    const map = { accounts: 'leads' };
     const on = map[base] || base;
     return NAV.map(function (n) {
       const hit = on === n.r;
       return '<a class="tab' + (hit ? ' on' : '') + (n.desk ? ' tab-desk' : '') + '" href="#/' + n.r + '"' + (hit ? ' aria-current="page"' : '') + '>' + icon(n.icon) + '<span>' + n.label + '</span></a>';
     }).join('');
   }
+  // The same words as the app's status pill: Idle, Searching, Reading, Writing.
   function status() {
-    if (S.look === 'running') return '<span class="pill busy">' + rings('drift') + 'Looking</span>';
-    if (S.people === 'searching' || S.email === 'looking') return '<span class="pill busy">' + rings('spin') + 'Looking up</span>';
-    if (['enriching', 'briefing', 'drafting'].indexOf(S.lead) >= 0) return '<span class="pill busy">' + rings('spin') + 'Working</span>';
+    if (S.look === 'running' || S.people === 'searching') return '<span class="pill busy">' + rings('drift') + 'Searching</span>';
+    if (S.lead === 'enriching') return '<span class="pill busy">' + rings('spin') + 'Reading</span>';
+    if (S.lead === 'briefing' || S.lead === 'drafting') return '<span class="pill busy">' + rings('spin') + 'Writing</span>';
     return '<span class="pill"><span class="pill-dot"></span>Idle</span>';
   }
   function head(title, sub, extra) {
     return '<header class="page-head"><div><h1>' + esc(title) + '</h1>' + (sub ? '<p class="sub">' + esc(sub) + '</p>' : '') + '</div>' + (extra || '') + '</header>';
   }
+  function crumbs(href, label, here) { return '<nav class="crumbs" aria-label="Breadcrumb"><a href="' + href + '">' + esc(label) + '</a><span aria-hidden="true">/</span><span>' + esc(here) + '</span></nav>'; }
   function coach(text, guide) {
     return '<aside class="coach"><p><span class="coach-tag">Coach</span>' + esc(text) + '</p>' + (guide ? '<a href="#/guides/' + guide.slug + '">' + esc(guide.title) + '</a>' : '') + '</aside>';
   }
   function guide(slug) { return D.GUIDES.filter(function (g) { return g.slug === slug; })[0]; }
+  // A part of a page that opens and closes, as the app's Open and Hide sections do.
+  function isOpen(id, dflt) { return Object.prototype.hasOwnProperty.call(S.folds, id) ? S.folds[id] : dflt; }
+  function fold(id, title, summary, body, open) {
+    const key = 'fold-' + id;
+    const shown = id === 'research' || id === 'brief' ? open : isOpen(key, open);
+    return '<details class="card fold" id="' + key + '"' + (shown ? ' open' : '') + '><summary><span class="fold-title"><span class="h3">' + esc(title) + '</span><span class="muted sm">' + esc(summary) + '</span></span></summary><div class="fold-body">' + body + '</div></details>';
+  }
 
   // ---------- Today ----------
+  function nextUp() {
+    if (S.decisions.harbour !== 'keep' || S.lead === 'drafted' || S.sent) return '';
+    const lead = S.lead === 'briefed';
+    const title = lead ? 'Maria Lopez' : 'Harbour Street Cafe';
+    const why = lead ? 'A brief is saved, and the note is not written yet.' : 'You kept this company on ' + niceDate(D.SAMPLE_DAY) + ', and the note is not written yet.';
+    const href = S.lead === 'none' ? '#/accounts/harbour' : '#/leads/maria';
+    return '<section class="card next-up" aria-labelledby="next-h"><div class="card-top"><p class="eyebrow">Next up</p>' + badge('neutral', 'Note') + '</div>' +
+      '<h2 class="h2" id="next-h">' + esc(title) + '</h2><p class="muted">' + esc(why) + '</p>' +
+      '<div class="card-actions"><a class="btn primary" href="' + href + '">Write the note</a><button class="btn quiet" type="button" data-act="not-now">Not now ' + icon('chevron', 16) + '</button></div></section>';
+  }
   function viewToday() {
-    const greet = head('Good morning, ' + D.ME.first, longDate(today()));
+    const greet = head('Good morning', longDate(today()));
     if (!S.onboarded) {
-      return greet + '<section class="card hero-card"><h2 class="h2">Start here</h2><p class="muted">A few short questions, and Orblo finds your first companies, with the reasons attached.</p><div class="card-actions"><a class="btn primary" href="#/welcome">Get your first companies</a></div></section>';
+      return greet + '<section class="card hero-card"><h2 class="h2">Start here</h2><p class="muted">Tell me what you sell and who buys it. I\'ll find your first companies, with the reason for each.</p><div class="card-actions"><a class="btn primary" href="#/welcome">Get your first companies</a></div></section>';
     }
     let top = '';
     if (S.sent && !S.dealStarted) {
       const r = D.REPLY;
-      top = '<section class="card hero-card reveal" aria-labelledby="reply-h"><div class="card-top"><h2 class="h2" id="reply-h">1 reply</h2>' + badge('good', 'Read: ' + r.read) + '</div>' +
+      top = '<p class="due-bar"><b>1 reply is waiting</b> from Maria Lopez.</p>' +
+        '<section class="card hero-card reveal" aria-labelledby="reply-h"><div class="card-top"><h2 class="h2" id="reply-h">Maria Lopez wrote back</h2>' + badge('good', 'Read: ' + r.read) + '</div>' +
         '<div class="reply"><p class="reply-from">' + icon('reply', 16) + '<span><b>' + esc(r.from) + '</b>, ' + esc(r.company) + '</span><span class="faint sm">A day after you sent it</span></p><blockquote>' + esc(r.body) + '</blockquote></div>' +
         '<p class="muted sm"><b>Orblo\'s read:</b> ' + esc(r.note) + '</p>' +
         '<div class="next-step"><p class="label">Next step</p><p class="next-text">' + esc(r.next) + ', by ' + niceDate(r.nextDue) + '</p>' +
@@ -167,15 +195,13 @@
     } else if (S.dealStarted) {
       top = '<section class="card hero-card"><h2 class="h2">You are caught up</h2><p class="muted">Harbour Street Cafe is on your pipeline. The first week check is on the 26th.</p><div class="card-actions"><a class="btn primary" href="#/pipeline">Open pipeline</a></div></section>';
     }
-    const kept = S.decisions.harbour === 'keep';
-    const few = '<section class="card"><div class="card-top"><h2 class="h3">A few worth writing to today</h2><span class="faint sm">3, not 300</span></div><ul class="few">' + D.TODAY_FEW.map(function (f) {
-      const href = f.id === 'harbour' && kept ? '#/accounts/harbour' : '#/discover';
-      return '<li><a href="' + href + '"><span class="few-name">' + esc(f.name) + '</span><span class="few-why">' + esc(f.why) + ' <span class="faint">' + ago(f.when) + '</span></span></a>' + fitBadge(f.fit) + '</li>';
-    }).join('') + '</ul><p class="faint sm">Each one has a dated reason from the last 60 days. Companies without one are left out, with why.</p></section>';
+    const left = S.look === 'done' ? D.FOUND.filter(function (f) { return f.fit && !S.decisions[f.id]; }).length : D.FOUND.filter(function (f) { return f.fit; }).length;
+    const accounts = '<section class="card row-card"><p><b>' + left + ' new ' + (left === 1 ? 'account' : 'accounts') + '</b> <span class="muted">' +
+      (left ? 'Each with a dated reason. Keep the ones worth a note.' : 'You have decided on every new account from today\'s look.') + '</span></p><a class="link-a" href="#/discover">Open Discover</a></section>';
     const tasks = '<h2 class="section-title">Also today</h2><div class="cgrid">' + D.TASKS.map(function (x) {
       return '<section class="card task"><div class="card-top"><h3 class="h3">' + esc(x.t) + '</h3>' + badge('neutral', x.b, false) + '</div><p class="muted sm">' + esc(x.d) + '</p></section>';
     }).join('') + '</div>';
-    return greet + top + few + tasks + '<p class="note"><a href="#/guides">Short guides for each step</a></p>';
+    return greet + top + nextUp() + accounts + tasks + '<p class="note"><a href="#/guides">Short guides for each step</a></p>';
   }
 
   // ---------- Discover ----------
@@ -183,42 +209,62 @@
     return '<li><span class="kind">' + esc(s.kind) + '</span><span class="sig-text">' + esc(s.text) + (n ? ' <span class="cite">[' + n + ']</span>' : '') + '</span><span class="age">' + ago(s.date) + '</span></li>';
   }
   function candidateCard(c, i) {
-    const d = S.decisions[c.id];
     const open = !!S.open[c.id];
     let actions;
-    if (d === 'keep') {
-      actions = '<div class="cand-actions">' + badge('good', 'Kept') +
-        (c.id === 'harbour' ? '<a class="btn primary" href="#/accounts/harbour">Open Harbour Street Cafe</a>' : '<span class="note">Saved. Find the right person from its page.</span>') + '</div>';
-    } else if (d === 'skip') {
-      actions = '<div class="cand-actions">' + badge('skip', 'Skipped') + '<span class="note">Orblo will look for fewer like this.</span><button class="link" type="button" data-act="undo" data-id="' + c.id + '">Undo</button></div>';
+    if (S.skipFor === c.id) {
+      actions = '<div class="skip-why"><p class="sm">What was off? This helps us look better tomorrow.</p><div class="chips">' + D.SKIP_REASONS.map(function (r) {
+        return '<button type="button" class="chip-btn" data-act="skip-why" data-id="' + c.id + '">' + esc(r) + '</button>';
+      }).join('') + '<button class="btn quiet" type="button" data-act="skip-cancel">Never mind</button></div></div>';
     } else {
-      actions = '<div class="cand-actions"><button class="btn ' + (c.id === 'harbour' ? 'primary' : '') + '" type="button" data-act="keep" data-id="' + c.id + '">Keep</button>' +
+      actions = '<div class="cand-actions"><button class="btn tonal" type="button" data-act="keep" data-id="' + c.id + '">Keep</button>' +
         '<button class="btn quiet" type="button" data-act="skip" data-id="' + c.id + '">Skip</button>' +
-        '<button class="btn quiet more" type="button" data-act="more" data-id="' + c.id + '" aria-expanded="' + open + '">' + (open ? 'Show less' : 'Why now, and every source') + ' ' + icon('chevron', 16) + '</button></div>';
+        '<button class="btn quiet more" type="button" data-act="more" data-id="' + c.id + '" aria-expanded="' + open + '">' + (open ? 'Show less' : 'Show more') + ' ' + icon('chevron', 16) + '</button></div>';
     }
     const qs = '<ul class="answers" aria-label="Your questions">' + D.QUESTIONS.map(function (q, n) {
       const yes = c.answers[n];
       return '<li class="' + (yes ? 'yes' : 'no') + '"><span class="answer-mark">' + (yes ? 'Yes' : 'Not seen') + '</span>' + esc(q.q) + '</li>';
     }).join('') + '</ul>';
-    const more = open && d !== 'skip' ? '<div class="cand-more">' +
+    const more = open && S.skipFor !== c.id ? '<div class="cand-more">' +
       '<div class="why-now"><p class="label">Why now</p><p>' + esc(c.whyNow) + '</p><p class="faint sm">Built only from the dated reasons below.</p></div>' +
       '<div><p class="label">Your questions</p>' + qs + '</div>' +
       '<div class="wide"><p class="label">Every reason, with its source</p><ol class="sig-full">' + c.signals.map(function (s, n) {
         return '<li><p><span class="kind">' + esc(s.kind) + '</span> ' + esc(s.text) + ' <span class="cite">[' + (n + 1) + ']</span></p><blockquote>"' + esc(s.quote) + '"</blockquote><p class="faint sm">' + src(s.src) + ' · ' + niceDate(s.date) + ', ' + ago(s.date) + '</p></li>';
       }).join('') + '</ol></div></div>' : '';
-    return '<article class="card cand reveal" style="--i:' + i + '"><div class="cand-head"><span class="mono-mark fit-' + c.fit + '" aria-hidden="true">' + esc(c.name.charAt(0)) + '</span>' +
-      '<div class="cand-title"><h3>' + esc(c.name) + '</h3><p class="muted sm">' + esc(c.summary) + ' <span class="faint">' + esc(c.place) + '</span></p></div>' + fitBadge(c.fit) + '</div>' +
+    return '<article class="card cand reveal" style="--i:' + i + '" aria-labelledby="cand-' + c.id + '"><div class="cand-head"><span class="mono-mark fit-' + c.fit + '" aria-hidden="true">' + esc(c.name.charAt(0)) + '</span>' +
+      '<div class="cand-title"><h3 id="cand-' + c.id + '">' + esc(c.name) + '</h3><p class="muted sm">' + esc(c.summary) + ' <span class="faint">' + esc(c.place) + '</span></p></div>' + fitBadge(c.fit) + '</div>' +
+      '<p class="faint sm">' + c.signals.length + (c.signals.length === 1 ? ' reason' : ' reasons') + ', newest ' + ago(c.signals.map(function (s) { return s.date; }).sort().pop()) + '</p>' +
       '<ul class="reasons">' + c.signals.map(function (s, n) { return signalLine(s, n + 1); }).join('') + '</ul>' + more + actions + '</article>';
+  }
+  function finished() {
+    const kept = D.FOUND.filter(function (f) { return S.decisions[f.id] === 'keep'; });
+    const first = kept[0];
+    return '<section class="card done-card reveal">' + rings('meet') + '<h2 class="h2">That is everything for today</h2>' +
+      '<p class="muted">' + (first ? esc(first.name) + (kept.length > 1 ? ' and ' + (kept.length - 1) + ' more are' : ' is') + ' waiting for a note. We will look again tomorrow.' : 'Nothing kept today. We will look again tomorrow.') + '</p>' +
+      '<div class="card-actions">' + (first ? (first.id === 'harbour' ? '<a class="btn primary" href="#/accounts/harbour">Start with ' + esc(first.name) + '</a>' : '<button class="btn primary" type="button" data-act="sample-only">Start with ' + esc(first.name) + '</button>') : '') +
+      '<button class="btn quiet" type="button" data-act="change-who">Change who I am looking for</button></div></section>';
+  }
+  function ideasCard() {
+    const shown = D.IDEAS.filter(function (x) { return S.ideas[x.id] !== 'gone'; });
+    return '<section class="card ideas" aria-labelledby="ideas-h"><h2 class="h2" id="ideas-h">Ideas for finding buyers</h2>' +
+      '<p class="muted">Each idea comes from your own answers, and says which one. Nothing changes until you choose.</p>' +
+      '<p class="faint sm">Use as my search changes your own search. Save this idea keeps it below as a second search and changes nothing now.</p>' +
+      shown.map(function (x) {
+        const saved = S.ideas[x.id] === 'saved';
+        return '<article class="idea"><p class="faint sm">' + esc(x.kind) + '</p><h3 class="h3">' + esc(x.title) + '</h3><p>' + esc(x.why) + '</p><p class="faint sm">' + esc(x.ground) + '</p>' +
+          (saved ? '<p class="sm">' + badge('good', 'Saved as a second search') + '</p>' : '<div class="row-actions"><button class="btn tonal sm" type="button" data-act="idea-save" data-id="' + x.id + '">Save this idea</button><button class="btn quiet sm" type="button" data-act="idea-use" data-id="' + x.id + '">Use as my search</button><button class="btn quiet sm" type="button" data-act="idea-gone" data-id="' + x.id + '">Not for me</button></div>') + '</article>';
+      }).join('') +
+      '<p class="faint sm">Orblo only suggests ideas it can trace to your answers.</p></section>';
   }
   function viewDiscover() {
     const byId = {};
     D.FOUND.forEach(function (f) { byId[f.id] = f; });
     const found = S.found.map(function (id) { return byId[id]; });
-    const kept = found.filter(function (f) { return !f.left; });
+    const fits = found.filter(function (f) { return !f.left; });
+    const open = fits.filter(function (f) { return !S.decisions[f.id]; });
     const left = found.filter(function (f) { return f.left; });
     const questions = '<section class="card ask"><div class="card-top"><h2 class="h3">Your questions</h2><span class="faint sm">Asked of every company</span></div>' +
       '<ol class="qlist">' + D.QUESTIONS.map(function (q) { return '<li><span>' + esc(q.q) + '</span><span class="faint sm">' + esc(q.from) + '</span></li>'; }).join('') + '</ol>' +
-      '<p class="note">Who to look for: ' + (S.onboarded ? 'independent cafes, bakeries and restaurants near Vancouver, from your onboarding.' : 'the sample answers. <a href="#/welcome">Do the onboarding first</a> to see where they come from.') + '</p>' +
+      '<p class="note">Who to look for: ' + (S.onboarded ? 'restaurants and cafes near Vancouver that are opening a new location, from your answers.' : 'the sample answers. <a href="#/welcome">Do the onboarding first</a> to see where they come from.') + '</p>' +
       (S.look === 'idle' ? '<div class="card-actions"><button class="btn primary" type="button" data-act="look">Look now</button><button class="btn quiet" type="button" data-act="add-q">Add a question</button><span class="note">Takes about a minute in the real app. Faster here.</span></div>' : '') + '</section>';
     let progress = '';
     if (S.look !== 'idle') {
@@ -232,52 +278,58 @@
       progress = '<div class="split"><section class="card"><div class="card-top"><h2 class="h3">' + (S.look === 'running' ? 'Looking now' : 'Done looking') + '</h2>' + (S.look === 'running' ? rings('drift') : '') + '</div><ul class="read-list">' + steps + '</ul></section>' +
         '<section class="card" aria-live="polite"><div class="card-top"><h2 class="h3">Found so far</h2><span class="faint sm">' + found.length + ' checked</span></div>' + (so ? '<ul class="found-list">' + so + '</ul>' : '<p class="muted">Nothing yet. Each company shows up here as soon as it is found.</p>') + '</section></div>';
     }
-    const results = kept.length ? '<h2 class="section-title">' + kept.length + ' worth your time today</h2><div class="cand-grid">' + kept.map(candidateCard).join('') + '</div>' +
-      (S.look === 'done' ? '<p class="note">Left out ' + left.length + ', each with a reason above. Orblo shows only what it can cite. Good reasons to write, not a promise they will buy.</p>' : '') : '';
-    return head('Discover', 'A few companies worth writing to, and the dated reason for each.') + questions + progress + results;
+    let results = '';
+    if (open.length) {
+      results = '<h2 class="section-title">' + open.length + ' new ' + (open.length === 1 ? 'account' : 'accounts') + ' for you</h2><p class="note">These are good reasons to reach out, not a promise they\'ll buy.</p><div class="cand-grid">' + open.map(candidateCard).join('') + '</div>' +
+        (S.look === 'done' ? '<p class="note">Left out ' + left.length + ', each with a reason above. Orblo shows only what it can cite.</p>' : '');
+    } else if (S.look === 'done') {
+      results = finished();
+    }
+    return head('Discover', 'New accounts for you today, and why each one fits.') + questions + progress + results + (S.look === 'done' ? ideasCard() : '');
   }
 
-  // ---------- Company page: enrichment and the record ----------
+  // ---------- Company page: why now, the right person, the record ----------
+  function whyList(signals) {
+    return '<ul class="why-list">' + signals.map(function (s, n) {
+      return '<li><p>' + esc(s.text) + '</p><p class="why-meta"><span>' + niceDate(s.date) + '</span><span>' + esc(s.kind) + '</span>' + src(s.src) + '</p></li>';
+    }).join('') + '</ul>';
+  }
   function waterfall() {
     const rows = D.WATERFALL.slice(0, S.wf).map(function (w, i) {
       const res = w.results.map(function (r) {
-        return '<li class="q-' + r.quality + '"><span class="wf-label">' + esc(r.label) + '</span><span class="wf-value">' + esc(r.value) + '</span><span class="wf-detail">' + esc(r.detail) + '</span></li>';
+        return '<li class="q-' + r.quality + '">' + (r.icon ? icon(r.icon, 14) : '<span class="wf-bullet" aria-hidden="true"></span>') + '<span>' + esc(r.value) + '</span></li>';
       }).join('');
-      return '<li class="wf-step reveal ' + w.status + '" style="--i:' + i + '"><span class="wf-dot">' + (w.status === 'found' ? icon('check', 12) : '') + '</span>' +
-        '<div class="wf-body"><p class="wf-head"><b>' + esc(w.step) + '</b><span class="wf-src">' + esc(w.source) + '</span>' + (w.credits ? '<span class="faint sm">' + w.credits + (w.credits === 1 ? ' credit' : ' credits') + '</span>' : '') + '</p>' +
-        '<p class="muted sm">' + esc(w.note) + '</p>' + (res ? '<ul class="wf-results">' + res + '</ul>' : '') + '</div></li>';
+      return '<li class="wf-step reveal ' + w.status + '" style="--i:' + i + '"><span class="wf-dot"></span>' +
+        '<div class="wf-body"><p class="wf-head"><b>' + esc(w.step) + '</b></p><p class="faint sm">' + esc(w.source) + '</p>' + (res ? '<ul class="wf-results">' + res + '</ul>' : '') + '</div></li>';
     }).join('');
-    const running = S.email === 'looking' && S.wf < D.WATERFALL.length;
-    const pill = S.email === 'found' ? badge('good', 'Lookup finished') : running ? '<span class="pill busy">' + rings('spin') + 'Looking up</span>' : '';
-    return '<div class="waterfall"><div class="card-top"><h3 class="h3">How Orblo found it</h3>' + pill + '</div><ol class="wf">' + rows +
-      (running ? '<li class="wf-step now"><span class="wf-dot">' + rings('spin') + '</span><div class="wf-body"><p class="muted sm">' + esc(D.WATERFALL[S.wf].step) + '</p></div></li>' : '') + '</ol>' +
-      (S.email === 'found' ? '<p class="faint sm">' + D.ENRICH_SUMMARY.credits + ' credits, as FullEnrich reported them. ' + D.ENRICH_SUMMARY.left + ' lookups left today. Work email only: no personal email, no personal phone.</p>' : '') + '</div>';
+    const running = S.people === 'searching' && S.wf < D.WATERFALL.length;
+    return '<ol class="wf">' + rows + (running ? '<li class="wf-step now"><span class="wf-dot">' + rings('spin') + '</span><div class="wf-body"><p class="muted sm">' + esc(D.WATERFALL[S.wf].step) + '</p></div></li>' : '') + '</ol>';
   }
   function peopleCard() {
-    let body;
+    const E = D.ENRICH_SUMMARY;
+    const tag = S.people === 'found' ? badge('good', 'Finished', false) : S.people === 'searching' ? '<span class="pill busy">' + rings('spin') + 'Looking up</span>' : badge('neutral', 'Ready', false);
+    let body = '<div class="who-co"><b>Harbour Street Cafe</b><span class="muted sm">harbourstreetcafe.example</span>' + (S.people === 'found' ? '<span class="person-email">maria@harbourstreetcafe.example ' + badge('good', 'Deliverable', false) + '</span>' : '') + '</div>';
     if (S.people === 'none') {
-      body = '<p class="muted">Orblo asks for the most senior people first, then ranks them by who you said buys from you. Owners decide at cafes this size.</p>' +
-        '<div class="card-actions"><button class="btn primary" type="button" data-act="people">Find the right person</button><span class="note">Uses FullEnrich, a licensed data provider. About 0.25 credits a person.</span></div>';
-    } else if (S.people === 'searching') {
-      body = '<p class="busy-line">' + rings('spin') + 'Asking for the most senior people first</p>';
+      body += '<p class="sm">This looks up who works there. It may use up to ' + E.most + ' credits.</p><p class="muted sm">' + E.perDay + ' of ' + E.perDay + ' lookups left today.</p>' +
+        '<p class="faint sm">Orblo reads their about and team pages for the people they name, with each title and the page it came from. Work emails are looked up only when you ask.</p>' +
+        '<div class="card-actions"><button class="btn tonal" type="button" data-act="people">Find the right person</button></div>';
     } else {
-      body = '<ol class="people">' + D.PEOPLE.map(function (p, i) {
-        const main = p.id === 'maria';
-        let act = '';
-        if (main) {
-          if (S.email === 'none') act = '<button class="btn primary sm" type="button" data-act="email">Get work email</button>';
-          else if (S.email === 'looking') act = '<span class="pill busy">' + rings('spin') + 'Looking</span>';
-          else act = '<span class="person-email">' + icon('mail', 16) + 'maria@harbourstreetcafe.example ' + badge('good', 'Deliverable') + '</span>';
-        } else act = '<button class="btn sm" type="button" data-act="email-other">Get work email</button>';
-        return '<li class="person' + (main ? ' main' : '') + '"><span class="rank">' + (i + 1) + '</span><div class="person-who"><b>' + esc(p.name) + '</b><span class="muted sm">' + esc(p.role) + '</span><span class="faint sm">' + esc(p.why) + '</span></div><div class="person-act">' + act + '</div></li>';
-      }).join('') + '</ol>' + (S.email !== 'none' ? waterfall() : '') +
-        (S.email === 'found' ? '<div class="card-actions">' + (S.lead === 'none' ? '<button class="btn primary" type="button" data-act="add-lead">Add Maria as a lead</button><span class="note">Next: research her and write the note.</span>' : '<a class="btn primary" href="#/leads/maria">Open Maria Lopez</a>') + '</div>' : '');
+      body += waterfall();
+      if (S.people === 'found') {
+        body += '<p class="sm">Used ' + E.credits + ' credits.</p><p class="muted sm">' + E.left + ' of ' + E.perDay + ' lookups left today. Work email only: no personal email, no personal phone.</p>' +
+          '<ol class="people">' + D.PEOPLE.map(function (p) {
+            const main = p.id === 'maria';
+            const act = main ? (S.lead === 'none' ? '<button class="btn primary sm" type="button" data-act="add-lead">Save as lead</button>' : '<a class="btn sm" href="#/leads/maria">Open Maria Lopez</a>')
+              : '<button class="btn sm" type="button" data-act="email-other">Get work email</button><span class="faint sm">Uses 1 credit if an email is found.</span>';
+            return '<li class="person' + (main ? ' main' : '') + '"><div class="person-who"><b>' + esc(p.name) + '</b><span class="muted sm">' + esc(p.role) + '</span>' + (main ? '<span class="sm">maria@harbourstreetcafe.example</span>' : '') + '<span class="faint sm">' + esc(p.why) + '</span></div><div class="person-act">' + act + '</div></li>';
+          }).join('') + '</ol>';
+      }
     }
-    return '<section class="card" id="people"><div class="card-top"><h2 class="h3">Find the right person</h2>' + (S.people === 'found' ? '<span class="faint sm">Most senior first</span>' : '') + '</div>' + body + '</section>';
+    return '<section class="card" id="people" aria-labelledby="people-h"><div class="card-top"><h2 class="h3" id="people-h">Who to talk to</h2>' + tag + '</div>' + body + '</section>';
   }
   function recordRows() {
     const rows = [];
-    rows.push({ k: 'Contact', v: S.email === 'found' ? 'Maria Lopez, owner' : 'Not found yet', from: S.email === 'found' ? 'From Find the right person, FullEnrich' : 'Find the right person fills this in' });
+    rows.push({ k: 'Contact', v: S.people === 'found' ? 'Maria Lopez, owner' : 'Not found yet', from: S.people === 'found' ? 'From Find the right person' : 'Find the right person fills this in' });
     rows.push({ k: 'You wrote', v: S.sent ? niceDate(D.SAMPLE_DAY) + ': Main Street opening' : 'Not yet', from: S.sent ? 'Sent by you from your own email' : 'Orblo moves this forward when you send' });
     rows.push({ k: 'Last heard', v: S.sent ? '"' + D.REPLY.body.split('. ')[1] + '."' : 'Nothing yet', from: S.sent ? 'From her reply, ' + niceDate(D.REPLY_DAY) : 'Silence is never counted as a reply' });
     rows.push({ k: 'Next step', v: S.sent ? D.REPLY.next : 'None yet', from: S.sent ? (S.nextConfirmed ? 'Confirmed by you' : 'Suggested from her reply. You can change it') : 'Read from replies when they come' });
@@ -292,23 +344,35 @@
   function viewAccount() {
     const c = D.FOUND[0];
     if (S.decisions.harbour !== 'keep') {
-      return '<nav class="crumbs"><a href="#/discover">Discover</a><span>/</span><span>' + esc(c.name) + '</span></nav>' + head(c.name, c.place) +
+      return crumbs('#/leads', 'Companies', c.name) + head(c.name, c.place) +
         '<section class="card empty"><h2 class="h3">Not kept yet</h2><p class="muted">In this sample, Harbour Street Cafe comes from Discover. Keep it there and its page opens here.</p><div class="card-actions"><a class="btn primary" href="#/discover">Go to Discover</a></div></section>';
     }
-    const statusText = S.won ? 'Customer' : S.dealStarted ? 'Deal open' : S.sent ? 'Talking' : 'New';
-    const why = '<section class="card"><div class="card-top"><h2 class="h3">Reason to write</h2>' + fitBadge(c.fit) + '</div><p>' + esc(c.whyNow) + '</p><ul class="reasons">' + c.signals.map(function (s, n) { return signalLine(s, n + 1); }).join('') + '</ul></section>';
-    const side = '<aside class="side-col"><section class="card"><div class="card-top"><h2 class="h3">The record</h2>' + badge(S.won ? 'good' : S.sent ? 'possible' : 'neutral', statusText, false) + '</div>' + recordRows() + '</section>' +
-      '<section class="card"><h2 class="h3">What was sent and received</h2>' + timeline() + '</section>' +
-      '<section class="card"><h2 class="h3">Deals</h2><p class="muted sm">' + (S.dealStarted ? 'On your pipeline: ' + money(D.NEW_DEAL.amount) + ' a year.' : 'When they want to talk about buying, start a deal. It goes on your pipeline.') + '</p>' + (S.dealStarted ? '<a class="btn sm" href="#/pipeline">Open pipeline</a>' : S.sent ? '<button class="btn sm" type="button" data-act="deal">Start a deal</button>' : '') + '</section></aside>';
-    return '<nav class="crumbs"><a href="#/discover">Discover</a><span>/</span><span>' + esc(c.name) + '</span></nav>' +
-      head(c.name, 'Two sites soon. ' + c.place + '. harbourstreetcafe.example') +
-      '<div class="two-col"><div class="main-col">' + why + peopleCard() + '</div>' + side + '</div>';
+    const statusText = S.won ? 'Customer' : S.dealStarted ? 'Deal open' : S.sent ? 'Contacted' : 'New';
+    const found = S.people === 'found';
+    let noteLine;
+    if (S.sent) noteLine = '<p class="banner good">You sent this on ' + niceDate(D.SAMPLE_DAY) + '.</p><p class="sm"><a href="#/leads/maria">Open the note on Maria Lopez\'s page</a></p>';
+    else if (S.lead === 'drafted') noteLine = '<p class="sm">The note is ready on Maria Lopez\'s page, for you to check, copy and send yourself.</p><div class="card-actions"><a class="btn primary" href="#/leads/maria">Open the note</a></div>';
+    else if (S.lead !== 'none') noteLine = '<p class="sm">Orblo researches Maria first, then writes the note on her page, for you to edit and send yourself.</p><div class="card-actions"><a class="btn primary" href="#/leads/maria">Write the note</a></div>';
+    else noteLine = '<p class="muted sm">There is no note yet. ' + (found ? 'Save Maria as a lead below, and Orblo researches her and writes it' : 'Find the right person below first. Orblo writes the note for them') + ', for you to edit and send yourself.</p>';
+    const overview = '<section class="card note-card" aria-labelledby="why-h"><h2 class="h3" id="why-h">Why now</h2><p class="muted sm">This is what we found when you kept it.</p>' + whyList(c.signals) +
+      '<div class="note-row"><p class="label">What we noticed</p><p>"' + esc(c.signals[0].quote) + '"</p></div>' +
+      '<div class="note-row"><p class="label">What you offer that fits</p><p>' + esc(D.ME.offer) + '</p></div><hr>' +
+      '<h2 class="h3">The note</h2>' +
+      '<div class="note-row"><p class="label">Who to write to</p><p>' + (found ? 'Maria Lopez, owner. Their about page names her, and the contact lookup agrees.' : 'We did not find a name yet. Find the right person below, or ask for the owner.') + '</p></div>' +
+      '<div class="note-row"><p class="label">How to reach them</p><p>' + (found ? 'Work email, deliverable: maria@harbourstreetcafe.example' : 'Call 604 555 0143, the number on their contact page, and ask for the owner. A published business line is more certain than a guessed email.') + '</p></div>' +
+      noteLine + '</section>';
+    const leads = '<section class="card"><h2 class="h3">Leads at this company</h2>' + (S.lead === 'none' ? '<p class="muted sm">No leads are linked here yet.</p>' : '<p><a href="#/leads/maria"><b>Maria Lopez</b></a> <span class="muted sm">Owner</span></p>') + '</section>';
+    const activity = fold('activity', 'Activity', 'Deals, tasks, history, and public signals.', '<div class="two-up"><div><h3 class="label">The record</h3>' + recordRows() + '</div><div><h3 class="label">What was sent and received</h3>' + timeline() + '</div></div>' +
+      '<p class="muted sm">' + (S.dealStarted ? 'Deal on your pipeline: ' + money(D.NEW_DEAL.amount) + ' a year. <a href="#/pipeline">Open pipeline</a>' : 'When they want to talk about buying, start a deal. It goes on your pipeline.') + '</p>' + (S.sent && !S.dealStarted ? '<div class="row-actions"><button class="btn sm" type="button" data-act="deal">Start a deal</button></div>' : ''), S.sent);
+    const details = fold('details', 'Details', 'Domain, website, industry, size and notes.', '<dl class="facts"><dt>Domain</dt><dd>harbourstreetcafe.example</dd><dt>Industry</dt><dd>Restaurants and cafes</dd><dt>Size</dt><dd>Not saved yet</dd><dt>Phone</dt><dd>604 555 0143, from their contact page</dd></dl>', false);
+    return crumbs('#/leads', 'Companies', c.name) + head(c.name, 'harbourstreetcafe.example · ' + statusText) +
+      '<div class="one-col"><h2 class="section-title">Overview</h2>' + overview + '<h2 class="section-title">People</h2>' + peopleCard() + leads + activity + details + '</div>';
   }
 
-  // ---------- Lead page: research, brief, outreach ----------
+  // ---------- Lead page: research, brief, the note ----------
   function sourceList() {
     return '<ol class="source-list">' + D.SOURCES.slice(0, Math.max(S.enriched, 0)).map(function (s) {
-      return '<li id="src-' + s.n + '" class="reveal"><span class="src-n">' + s.n + '</span><div><p class="src-title">' + esc(s.title) + '</p><p class="faint sm">' + src(s.url) + ' · ' + niceDate(s.date) + ', ' + ago(s.date) + '</p><p class="sm">' + esc(s.excerpt) + '</p></div></li>';
+      return '<li id="src-' + s.n + '" class="reveal" tabindex="-1"><span class="src-n">' + s.n + '</span><div><p class="src-title">' + esc(s.title) + '</p><p class="faint sm">' + src(s.url) + ' · ' + niceDate(s.date) + ', ' + ago(s.date) + '</p><p class="sm">' + esc(s.excerpt) + '</p></div></li>';
     }).join('') + '</ol>';
   }
   function researchLog() {
@@ -321,13 +385,13 @@
   function stepState(name) {
     const at = ORDER.indexOf(S.lead);
     if (name === 'add') return at >= 1 ? 'done' : 'todo';
-    if (name === 'enrich') return at >= 3 ? 'done' : at === 2 ? 'now' : 'todo';
+    if (name === 'research') return at >= 3 ? 'done' : at === 2 ? 'now' : 'todo';
     if (name === 'brief') return at >= 5 ? 'done' : at === 4 ? 'now' : 'todo';
     return at >= 7 ? 'done' : at === 6 ? 'now' : 'todo';
   }
 
-  // The draft checks. Phrases and an I heavy note are advice. A meeting ask, a dash or a placeholder must be fixed
-  // before Copy draft works, as in the real app.
+  // The note checks. Phrases and an I heavy note are advice. A meeting ask, a dash or a placeholder must be fixed
+  // before Copy note works, as in the real app.
   function phraseHits(text) {
     const hits = [];
     PHRASES.forEach(function (p) { const m = p.rx.exec(text); if (m) hits.push({ found: m[0], alt: p.alt, cat: p.cat }); });
@@ -365,8 +429,9 @@
     const soft = r.flags.filter(function (f) { return !f.hard; });
     const answers = BUYER.map(function (b) { return { b: b, pass: !r.flags.some(function (f) { return b.kinds.indexOf(f.kind) >= 0; }) }; });
     const misses = answers.filter(function (a) { return !a.pass; }).length;
-    const flagList = r.flags.length ? '<ul class="flags">' + hard.concat(soft).map(function (f) { return '<li class="' + (f.hard ? 'hard' : 'soft') + '"><span class="flag-tag">' + (f.hard ? 'Fix first' : 'Advice') + '</span>' + esc(f.text) + '</li>'; }).join('') + '</ul>' : '<p class="check ok">' + icon('check', 16) + 'Checks passed.</p>';
-    const buyer = '<details class="buyer-check"' + (misses ? ' open' : '') + '><summary>From their side: ' + (misses ? misses + ' ' + (misses === 1 ? 'thing' : 'things') + ' to look at' : 'reads well') + '</summary><ul>' + answers.map(function (a) {
+    const list = function (items, tag, cls) { return '<ul class="flags">' + items.map(function (f) { return '<li class="' + cls + '"><span class="flag-tag">' + tag + '</span>' + esc(f.text) + '</li>'; }).join('') + '</ul>'; };
+    const flagList = r.flags.length ? (hard.length ? '<p class="flag-head">Fix before you copy</p>' + list(hard, 'Fix', 'hard') : '') + (soft.length ? '<p class="flag-head">Check these</p>' + list(soft, 'Check', 'soft') : '') : '<p class="check ok">' + icon('check', 16) + 'Checks passed.</p>';
+    const buyer = '<details class="buyer-check" id="buyer-check"' + (isOpen('buyer-check', false) ? ' open' : '') + '><summary>From their side: ' + (misses ? misses + ' ' + (misses === 1 ? 'thing' : 'things') + ' to look at.' : 'reads well.') + '</summary><ul>' + answers.map(function (a) {
       return '<li class="' + (a.pass ? 'is-pass' : 'is-miss') + '"><span class="buyer-mark">' + (a.pass ? 'Yes' : 'Not yet') + '</span><span><b>' + esc(a.b.q) + '</b> ' + esc(a.pass ? a.b.good : a.b.fix) + '</span></li>';
     }).join('') + '</ul></details>';
     return { html: flagList + buyer, blocked: hard.length > 0, cited: r.cited };
@@ -384,7 +449,7 @@
         '<div class="row-actions"><button class="btn sm" type="button" data-act="practice-check">Look at my answer</button></div>' +
         (P.noticed ? '<div class="noticed"><p class="label">What Orblo noticed</p><ul>' + P.noticed.map(function (n) { return '<li class="' + (n.ok ? 'is-pass' : 'is-miss') + '"><span class="buyer-mark">' + (n.ok ? 'Good' : 'Try') + '</span>' + esc(n.text) + '</li>'; }).join('') + '</ul></div>' : '');
     }
-    return '<details class="practice" id="practice"' + (P.mood ? ' open' : '') + '><summary>Practice a reply</summary><p class="faint sm">Practice only. Orblo plays the person you are writing to. Nothing here is saved, and nothing is sent to anyone.</p><p class="label">What should they say?</p>' + moods + body + '</details>';
+    return '<details class="practice" id="practice"' + (isOpen('practice', !!P.mood) ? ' open' : '') + '><summary>Practice a reply</summary><p class="faint sm">Practice only. Orblo plays the person you are writing to. Nothing here is saved, and nothing is sent to anyone.</p><p class="label">What should they say?</p>' + moods + body + '</details>';
   }
   function lookAtAnswer() {
     const P = S.practice;
@@ -408,32 +473,100 @@
     out.push(hits.length ? { ok: false, text: '"' + hits[0].found + '" is a worn phrase. Try: ' + hits[0].alt + '.' } : { ok: true, text: 'Sounds like a person.' });
     return out;
   }
+  function opensLine(cited) { return cited ? 'Opens with a cited fact' + cite(1) + ': "' + esc(D.SOURCES[0].excerpt.split('. ')[0]) + '."' : 'No cited fact left in this version.'; }
+  function wordLine(d) { return words(d.body) + ' words. You copy it and send it yourself. Say who you are, and include a way to opt out.'; }
   function draftPanel() {
     const d = S.drafts[S.tab];
-    const tabs = Object.keys(S.drafts).map(function (k) {
-      return '<button type="button" class="seg' + (k === S.tab ? ' on' : '') + '" data-act="tab" data-tab="' + k + '" aria-pressed="' + (k === S.tab) + '">' + esc(S.drafts[k].label) + '</button>';
-    }).join('');
     const c = checksHtml();
-    let actions;
-    if (S.sent) actions = badge('good', 'Sent by you') + '<a class="btn primary" href="#/today">Go to Today</a>';
-    else if (S.copied) actions = '<button class="btn" type="button" data-act="copy">' + icon('copy', 16) + 'Copy again</button><button class="btn primary" type="button" data-act="sent">I sent it</button>';
-    else actions = '<button class="btn" type="button" data-act="redraft">Write again</button><button class="btn" type="button" data-act="try-line">Try a meeting ask</button><button class="btn primary" type="button" data-act="copy" id="copy-btn"' + (c.blocked ? ' disabled aria-describedby="blocked-why"' : '') + '>' + icon('copy', 16) + 'Copy draft</button>';
-    return '<div class="draft">' + coach('The note opens with what happened on their side, says why it matters to them, and ends with one small question. It is short so it gets read. You send it yourself, from your own email.', guide('first-line')) +
-      '<div class="draft-card"><div class="draft-top"><h3 class="h3">Copy it, then send it yourself</h3><div class="segs" role="group" aria-label="Channel">' + tabs + '</div></div>' +
-      '<p class="faint sm draft-meta"><span>Version 1, written from the brief</span><span id="wc">' + words(d.body) + ' words</span></p>' +
-      (S.tab === 'email' ? '<label class="subject"><span class="label">Subject</span><input id="subj" value="' + esc(d.subject) + '" autocomplete="off"></label>' : '') +
-      '<label class="sr" for="body">Draft</label><textarea id="body" rows="' + (S.tab === 'email' ? 13 : 5) + '">' + esc(d.body) + '</textarea>' +
-      '<p class="sm opens" id="opens">' + (c.cited ? 'Opens with a cited fact' + cite(1) + ': "' + esc(D.SOURCES[0].excerpt.split('. ')[0]) + '."' : 'No cited fact left in this version.') + '</p>' +
-      '<div id="checks">' + c.html + '</div>' + practiceHtml() +
-      '<p class="sm blocked-why" id="blocked-why"' + (c.blocked && !S.copied && !S.sent ? '' : ' hidden') + '>Copy draft waits until the checks marked Fix first are fixed.</p>' +
-      '<div class="card-actions draft-actions">' + actions + '</div>' +
-      '<p class="note">You are the sender. Orblo never sends on its own, never in bulk, and never on a schedule. In the real app you can also send from your own Gmail or Outlook, after you check who it goes to and press Send.</p></div></div>';
+    const menu = '<div class="menu"><button class="btn quiet" type="button" data-act="menu" aria-expanded="' + S.menu + '" aria-controls="note-menu">More ' + icon('chevron', 16) + '</button>' +
+      '<ul class="menu-list" id="note-menu"' + (S.menu ? '' : ' hidden') + '>' +
+      '<li><button type="button" data-act="redraft">Rewrite the note</button></li>' +
+      '<li><button type="button" data-act="switch">' + esc(d.switchTo) + '</button></li>' +
+      '<li><button type="button" data-act="practice-open">Practice a reply</button></li>' +
+      '<li><button type="button" data-act="try-line">Add a meeting ask, to see the checks</button></li></ul></div>';
+    const copy = '<button class="btn ' + (S.sent ? '' : 'primary') + '" type="button" data-act="copy" id="copy-btn"' + (c.blocked ? ' disabled aria-describedby="blocked-why"' : '') + '>' + icon('copy', 16) + (S.copied ? 'Copied.' : 'Copy note') + '</button>';
+    return '<div class="draft">' +
+      (S.sent ? '<p class="banner good">Marked as contacted on ' + niceDate(D.SAMPLE_DAY) + '.</p>' : '') +
+      '<p class="faint sm">' + esc(d.label) + ', version 1, saved ' + niceDate(D.SAMPLE_DAY) + '</p>' +
+      (S.tab === 'email' ? '<label class="field"><span class="field-label">Subject</span><input id="subj" class="input" value="' + esc(d.subject) + '" autocomplete="off"></label>' : '') +
+      '<label class="field"><span class="field-label">Your note</span><textarea id="body" rows="' + (S.tab === 'email' ? 12 : 5) + '">' + esc(d.body) + '</textarea></label>' +
+      '<p class="sm opens" id="opens">' + opensLine(c.cited) + '</p>' +
+      '<div id="checks" class="checks">' + c.html + '</div>' + (S.practiceOpen ? practiceHtml() : '') +
+      '<p class="faint sm" id="wc">' + wordLine(d) + '</p>' +
+      '<div class="note-actions">' + copy + menu + '</div>' +
+      '<p class="sm blocked-why" id="blocked-why"' + (c.blocked ? '' : ' hidden') + '>Copy note is off until the lines marked Fix are changed. Edit the note and it turns back on.</p>' +
+      '<p class="note">Orblo never sends on its own, never in bulk, and never on a schedule. In the real app you can also connect your own email and send this from Orblo after you read it. You still press Send.</p>' +
+      (S.sent ? '' : '<div class="sent-ask"><span>Did you send it?</span><button class="btn sm" type="button" data-act="sent">Mark as sent</button></div>') + '</div>';
   }
-  function step(name, label, summary, body, opened) {
-    const st = stepState(name);
-    const mark = st === 'done' ? '<span class="step-mark done">' + icon('check', 14) + '</span>' : st === 'now' ? '<span class="step-mark now">' + rings('spin') + '</span>' : '<span class="step-mark"></span>';
-    const toggle = st === 'done' && body ? '<button class="link" type="button" data-act="toggle" data-step="' + name + '" aria-expanded="' + !!opened + '">' + (opened ? 'Hide' : 'Open') + '</button>' : '';
-    return '<section class="card step ' + st + '"><div class="step-head">' + mark + '<div class="step-title"><h2 class="h3">' + label + '</h2><p class="faint sm">' + summary + '</p></div>' + toggle + '</div>' + (opened && body ? '<div class="step-body">' + body + '</div>' : '') + '</section>';
+  function noteCard() {
+    const c = D.FOUND[0];
+    const more = D.BRIEF.whyNow.length + D.BRIEF.fit.reasons.length;
+    let body;
+    if (S.lead === 'drafted') body = draftPanel();
+    else if (S.lead === 'drafting') body = '<p class="busy-line">' + rings('spin') + 'Writing the note from the brief</p>';
+    else body = '<p class="muted sm">There is no note yet. Research comes first, then the brief. Orblo writes the note from those.</p>';
+    return '<section class="card note-card" id="note" aria-labelledby="note-why"><h2 class="h3" id="note-why">Why now</h2><p class="muted sm">This is what we found when you kept this company.</p>' + whyList(c.signals) +
+      (S.lead === 'drafted' || S.lead === 'briefed' ? '<p class="faint sm">' + more + ' more in the brief below.</p>' : '') + '<hr><h2 class="h3">The note</h2>' + body + '</section>';
+  }
+  function flowStrip() {
+    const at = stepState;
+    const marks = [['add', 'Add'], ['research', 'Research'], ['brief', 'Brief'], ['note', 'Note']].map(function (p, n) {
+      const st = at(p[0]);
+      return '<li class="' + st + '"' + (st === 'now' ? ' aria-current="step"' : '') + '><span class="sm-mark">' + (st === 'done' ? icon('check', 12) : n + 1) + '</span>' + p[1] + '</li>';
+    }).join('');
+    let hint = '', btn = '';
+    if (S.busy) hint = 'Working. Each step shows here as it runs.';
+    else if (S.lead === 'added') { hint = 'Research reads a few public pages about Maria and Harbour Street. Never a page behind a sign in.'; btn = '<button class="btn primary sm" type="button" data-act="research">Research</button>'; }
+    else if (S.lead === 'enriched') { hint = 'A brief uses this lead, the saved sources, Your company, and the Voice profile.'; btn = '<button class="btn primary sm" type="button" data-act="brief">Generate brief</button>'; }
+    else if (S.lead === 'briefed') { hint = 'The note is written from the brief, for you to edit and send yourself.'; btn = '<button class="btn primary sm" type="button" data-act="draft">Write the note</button>'; }
+    else if (S.lead === 'drafted') hint = 'Caught up. Copy the note and send it yourself.';
+    return '<nav class="lead-flow card" aria-label="Next steps"><ol>' + marks + '</ol><p class="sm muted">' + hint + '</p>' + btn + '</nav>';
+  }
+  function onePass() {
+    const lines = [];
+    if (S.onePass) {
+      D.RESEARCH_LOG.slice(0, S.logStep).forEach(function (l) { lines.push(l); });
+      if (ORDER.indexOf(S.lead) >= 4) lines.push('Writing the brief, only from the ' + D.SOURCES.length + ' saved pages');
+      if (ORDER.indexOf(S.lead) >= 5) lines.push('Brief saved. Strong fit, every line cited or marked inferred');
+      if (ORDER.indexOf(S.lead) >= 6) lines.push('Writing the note from the brief');
+    }
+    return '<section class="card one-pass" aria-labelledby="one-h"><h2 class="h3" id="one-h">One pass</h2>' +
+      '<p class="sm muted">Research, then the brief, then a note you copy yourself. Orblo stops if the person is uncertain or the evidence is thin. Research uses your credits each time it runs.</p>' +
+      '<div class="card-actions"><button class="btn tonal" type="button" data-act="one-pass"' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? rings('spin') + 'Working' : 'Research and write') + '</button></div>' +
+      '<div class="run-log" role="log" aria-live="polite">' + (lines.length ? lines.map(function (l) { return '<p>' + esc(l) + '</p>'; }).join('') : '<p>Nothing has run yet.</p>') + '</div></section>';
+  }
+  function afterSend() {
+    let body;
+    if (!S.sent) body = '<p class="muted sm">Nothing yet. When they write back, save their reply here, plan the next step, or start a deal.</p>';
+    else {
+      body = '<div class="reply"><p class="reply-from">' + icon('reply', 16) + '<span><b>Maria Lopez</b> wrote back</span><span class="faint sm">' + niceDate(D.REPLY_DAY) + '</span></p><blockquote>' + esc(D.REPLY.body) + '</blockquote></div>' +
+        '<p class="sm"><b>Next step:</b> ' + esc(D.REPLY.next) + (S.nextConfirmed ? '. Confirmed by you.' : '. Suggested from her reply.') + '</p>' +
+        '<div class="row-actions">' + (S.dealStarted ? '<a class="btn sm" href="#/pipeline">Open pipeline</a>' : '<button class="btn primary sm" type="button" data-act="deal">Start a deal</button>') + '</div>';
+    }
+    return fold('after', 'After you send', 'Save their reply, plan the next step, or start a deal.', body, S.sent);
+  }
+  function briefSummary() {
+    const st = stepState('brief');
+    return st === 'done' ? 'Version 1. Strong fit, every line cited or marked inferred.' : st === 'now' ? 'Writing, only from the saved pages.' : 'Fit, why now, who they are, what might stop them, what is missing.';
+  }
+  function viewLead() {
+    if (S.lead === 'none') {
+      return crumbs('#/leads', 'Leads', 'Maria Lopez') + head('Maria Lopez', 'Owner at Harbour Street Cafe') +
+        '<section class="card empty"><h2 class="h3">Not added yet</h2><p class="muted">In this sample, Maria comes from Find the right person on Harbour Street Cafe\'s page.</p><div class="card-actions"><a class="btn primary" href="#/accounts/harbour">Go to Harbour Street Cafe</a></div></section>';
+    }
+    const drafted = S.lead === 'drafted';
+    const researchSum = S.enriched ? S.enriched + ' public pages saved, each with its date.' : 'Reads public pages: their site, the city record, job posts, news.';
+    const research = fold('research', 'Research', researchSum, (S.logStep ? researchLog() : '') + (S.enriched ? sourceList() : '<p class="muted sm">Not researched yet.</p>'), S.openSteps.research);
+    const brief = fold('brief', 'Brief', briefSummary(), stepState('brief') === 'done' ? briefBody() : stepState('brief') === 'now' ? '<p class="busy-line">' + rings('spin') + 'Writing only from the ' + D.SOURCES.length + ' saved pages</p>' : '<p class="muted sm">No brief yet.</p>', S.openSteps.brief);
+    const main = flowStrip() + (drafted ? noteCard() + research + brief : onePass() + research + brief + noteCard()) + afterSend();
+    const status = S.won ? 'Won' : S.dealStarted ? 'Deal open' : S.sent ? 'Contacted' : 'New';
+    const side = '<aside class="side-col"><section class="card"><div class="card-top"><h2 class="h3">Outbound</h2>' + badge(S.sent ? 'good' : 'possible', status, false) + '</div>' +
+      '<p class="muted sm">' + (S.sent ? 'You sent the note. Orblo moved her forward when you marked it.' : 'Not written to yet. Orblo moves this forward when you send, or when they reply.') + '</p>' +
+      '<dl class="facts"><dt>Name</dt><dd>Maria Lopez</dd><dt>Role</dt><dd>Owner</dd><dt>Email</dt><dd>maria@harbourstreetcafe.example<span class="rec-from">Found by Orblo</span></dd>' +
+      '<dt>Company</dt><dd><a href="#/accounts/harbour">Harbour Street Cafe</a></dd><dt>Company phone</dt><dd>604 555 0143<span class="rec-from">From their contact page</span></dd><dt>How they came in</dt><dd>Kept from Discover</dd></dl></section>' +
+      '<section class="card"><h2 class="h3">Ask Orb</h2><p class="muted sm">Answers from this lead\'s brief and your company profile.</p><button class="btn sm" type="button" data-act="orb">Ask Orb</button></section></aside>';
+    return crumbs('#/leads', 'Leads', 'Maria Lopez') + head('Maria Lopez', 'Owner at Harbour Street Cafe') +
+      '<div class="two-col"><div class="main-col">' + main + '</div>' + side + '</div>';
   }
   function briefBody() {
     const b = D.BRIEF;
@@ -445,45 +578,24 @@
       '<div class="approach"><h4>Approach</h4><p><b>' + esc(b.approach.channel) + '</b>, ' + esc(b.approach.timing.toLowerCase()) + '. ' + esc(b.approach.note) + '</p></div>' +
       '<h4>Sources</h4>' + sourceList() + '</div>';
   }
-  function viewLead() {
-    if (S.lead === 'none') {
-      return '<nav class="crumbs"><a href="#/leads">Leads</a><span>/</span><span>Maria Lopez</span></nav>' + head('Maria Lopez', 'Owner at Harbour Street Cafe') +
-        '<section class="card empty"><h2 class="h3">Not added yet</h2><p class="muted">In this sample, Maria comes from Find the right person on Harbour Street Cafe\'s page.</p><div class="card-actions"><a class="btn primary" href="#/accounts/harbour">Go to Harbour Street Cafe</a></div></section>';
-    }
-    const at = stepState;
-    const bar = '<ol class="stepper">' + [['add', 'Add'], ['enrich', 'Enrich'], ['brief', 'Brief'], ['draft', 'Draft']].map(function (p) {
-      return '<li class="' + at(p[0]) + '"><span class="sm-mark">' + (at(p[0]) === 'done' ? icon('check', 12) : '') + '</span>' + p[1] + '</li>';
-    }).join('') + '</ol>';
-    let primary = '';
-    if (S.lead === 'added') primary = '<button class="btn primary" type="button" data-act="enrich">Enrich</button><span class="note">Reads a few public pages about Maria and Harbour Street. Never a page behind a sign in.</span>';
-    if (S.lead === 'enriched') primary = '<button class="btn primary" type="button" data-act="brief">Write the brief</button><span class="note">' + D.SOURCES.length + ' public pages saved. The brief uses only these.</span>';
-    if (S.lead === 'briefed') primary = '<button class="btn primary" type="button" data-act="draft">Write the draft</button><span class="note">An email and a DM, from the brief.</span>';
-    const enrichSum = S.enriched ? S.enriched + ' public ' + (S.enriched === 1 ? 'page' : 'pages') + ' saved, each with its date' : 'Reads public pages: their site, the city record, job posts, news';
-    const briefSum = at('brief') === 'done' ? 'Version 1. Strong fit, every line cited or marked inferred' : at('brief') === 'now' ? 'Writing, only from the saved pages' : 'Fit, why now, who they are, what might stop them, what is missing';
-    const draftSum = at('draft') === 'done' ? (S.sent ? 'Sent by you' : S.copied ? 'Copied. Send it from your own email' : 'An email and a DM, checked from her side') : at('draft') === 'now' ? 'Writing from the brief' : 'An email and a DM';
-    const main = bar + (primary ? '<div class="card primary-row">' + primary + '</div>' : '') +
-      step('enrich', 'Enrich', enrichSum, (S.logStep ? researchLog() : '') + (S.enriched ? sourceList() : ''), at('enrich') === 'now' || S.openSteps.enrich) +
-      step('brief', 'Brief', briefSum, at('brief') === 'done' ? briefBody() : at('brief') === 'now' ? '<p class="busy-line">' + rings('spin') + 'Writing only from the 5 saved pages</p>' : '', at('brief') === 'now' || S.openSteps.brief) +
-      step('draft', 'Draft', draftSum, at('draft') === 'done' ? draftPanel() : at('draft') === 'now' ? '<p class="busy-line">' + rings('spin') + 'Writing an email and a DM from the brief</p>' : '', at('draft') === 'now' || S.openSteps.draft);
-    const side = '<aside class="side-col"><section class="card"><div class="card-top"><h2 class="h3">Maria Lopez</h2>' + badge(S.sent ? 'good' : 'possible', S.sent ? 'Replied' : S.copied ? 'Copied' : 'New', false) + '</div>' +
-      '<dl class="facts"><dt>Role</dt><dd>Owner<span class="rec-from">From FullEnrich, most senior first</span></dd><dt>Work email</dt><dd>maria@harbourstreetcafe.example ' + badge('good', 'Deliverable', false) + '<span class="rec-from">From FullEnrich</span></dd>' +
-      '<dt>Company phone</dt><dd>604 555 0143<span class="rec-from">From their contact page</span></dd><dt>Company</dt><dd><a href="#/accounts/harbour">Harbour Street Cafe</a></dd><dt>How they came in</dt><dd>Kept from Discover</dd></dl></section>' +
-      '<section class="card"><h2 class="h3">Ask Orb</h2><p class="muted sm">Questions about this lead, answered from what Orblo saved.</p><button class="btn sm" type="button" data-act="orb">Ask Orb</button></section></aside>';
-    return '<nav class="crumbs"><a href="#/leads">Leads</a><span>/</span><span>Maria Lopez</span></nav>' + head('Maria Lopez', 'Owner at Harbour Street Cafe') +
-      '<div class="two-col"><div class="main-col">' + main + '</div>' + side + '</div>';
-  }
 
   function viewLeads() {
     const rows = [];
-    if (S.lead !== 'none') rows.push({ name: 'Maria Lopez', role: 'Owner', company: 'Harbour Street Cafe', status: S.dealStarted ? 'Deal open' : S.sent ? 'Replied' : S.lead === 'drafted' ? 'Draft ready' : S.lead === 'briefed' ? 'Brief ready' : 'New', fit: 'strong', when: D.SAMPLE_DAY, link: true });
+    if (S.lead !== 'none') rows.push({ name: 'Maria Lopez', role: 'Owner', company: 'Harbour Street Cafe', status: S.dealStarted ? 'Deal open' : S.sent ? 'Replied' : S.lead === 'drafted' ? 'Note ready' : S.lead === 'briefed' ? 'Brief ready' : 'New', fit: 'strong', when: D.SAMPLE_DAY, link: true });
     D.LEADS.forEach(function (l) { rows.push(l); });
+    const kept = D.FOUND.filter(function (c) { return S.decisions[c.id] === 'keep'; });
+    const company = kept.length ? '<section class="card"><div class="card-top"><h2 class="h3">Companies you kept</h2></div>' + kept.map(function (c) {
+      const name = c.id === 'harbour' ? '<a href="#/accounts/harbour"><b>' + esc(c.name) + '</b></a>' : '<b>' + esc(c.name) + '</b>';
+      const leads = c.id === 'harbour' && S.lead !== 'none' ? '1 lead.' : 'No one saved as a lead yet.';
+      return '<p>' + name + ' <span class="muted sm">Kept ' + niceDate(D.SAMPLE_DAY) + '. ' + leads + '</span></p>';
+    }).join('') + '</section>' : '';
     return head('Leads', 'Everyone you are working, newest first.') +
       '<section class="card table-card"><table class="table"><thead><tr><th scope="col">Person</th><th scope="col">Company</th><th scope="col">Fit</th><th scope="col">Status</th><th scope="col">Added</th></tr></thead><tbody>' + rows.map(function (r) {
         const name = r.link ? '<a href="#/leads/maria">' + esc(r.name) + '</a>' : esc(r.name);
         return '<tr><td><b>' + name + '</b><span class="faint sm block">' + esc(r.role) + '</span></td><td>' + esc(r.company) + '</td><td>' + fitBadge(r.fit) + '</td><td>' + esc(r.status) + '</td><td class="faint">' + ago(r.when) + '</td></tr>';
-      }).join('') + '</tbody></table></section>' +
+      }).join('') + '</tbody></table></section>' + company +
       (S.lead === 'none' ? '<p class="note">Maria Lopez joins this list from <a href="#/accounts/harbour">Harbour Street Cafe</a>, once Orblo finds her.</p>' : '') +
-      '<p class="note">Your list is yours. Export it as a file any time, or connect HubSpot.</p>';
+      '<p class="note">Your list is yours. Export it as a file any time.</p>';
   }
 
   function viewPipeline() {
@@ -542,18 +654,59 @@
   }
 
   // ---------- Ask Orb ----------
-  function orbHtml() {
-    const asked = S.orbAsked.map(function (i) {
-      const o = D.ORB[i];
-      return '<div class="orb-q"><p class="you">' + esc(o.q) + '</p><div class="orb-a"><p>' + esc(o.a) + '</p>' + (o.cites.length ? '<ul class="orb-cites">' + o.cites.map(function (c) { return '<li>' + src(c) + '</li>'; }).join('') + '</ul>' : '<p class="faint sm">Nothing to cite: this is what is missing.</p>') + '</div></div>';
-    }).join('');
-    const left = D.ORB.map(function (o, i) { return S.orbAsked.indexOf(i) >= 0 ? '' : '<button type="button" class="chip-btn" data-act="orb-ask" data-i="' + i + '">' + esc(o.q) + '</button>'; }).join('');
-    return '<div class="drawer-in"><div class="drawer-head"><h2 class="h3" id="orb-title">' + rings('static') + 'Ask Orb</h2><button type="button" class="icon-btn" data-act="orb-close" aria-label="Close Ask Orb">' + icon('close', 18) + '</button></div>' +
-      '<div class="drawer-body">' + (asked || '<p class="muted sm">Orb answers from what Orblo saved, and says when something is missing. It never sends anything.</p>') + '</div>' +
-      '<div class="drawer-foot">' + (left ? '<p class="label">Try asking</p><div class="chips">' + left + '</div>' : '<p class="faint sm">That is every sample question. The real Orb takes any question.</p>') + '</div></div>';
+  // A panel that stays open beside the page on a wide screen, and opens over it on a phone, as in the app.
+  function orbScope() { return route().indexOf('leads/') === 0 ? 'lead' : 'home'; }
+  // An answer about what to do first changes once the note is sent, so it never points at done work.
+  function orbItem(scope, i) {
+    const o = D.ORB[scope][i];
+    const alt = S.sent ? (S.dealStarted ? o.later : o.replied) : null;
+    return alt ? { q: o.q, a: alt.a, links: alt.links } : o;
   }
-  function openOrb() { const el = $('#orb'); el.innerHTML = orbHtml(); el.hidden = false; requestAnimationFrame(function () { el.classList.add('open'); const b = el.querySelector('[data-act="orb-ask"]') || el.querySelector('[data-act="orb-close"]'); if (b) b.focus(); }); }
-  function closeOrb() { const el = $('#orb'); el.classList.remove('open'); setTimeout(function () { el.hidden = true; }, fast ? 0 : 200); }
+  function orbHtml() {
+    const scope = orbScope();
+    const list = D.ORB[scope];
+    const asked = S.orb[scope];
+    const turns = asked.map(function (i) {
+      const o = orbItem(scope, i);
+      return '<div class="orb-turn"><p class="turn-who">You</p><p class="turn-you">' + esc(o.q) + '</p><p class="turn-who">Orb</p><div class="turn-orb"><p>' + esc(o.a) + '</p>' +
+        (o.links.length ? '<ul class="orb-links">' + o.links.map(function (l, n) {
+          return '<li>' + (l.src ? '<button type="button" class="link-btn" data-act="orb-src" data-n="' + l.src + '">[' + (n + 1) + '] ' + esc(l.label) + '</button>' : '<a class="link-btn" href="' + l.href + '">[' + (n + 1) + '] ' + esc(l.label) + '</a>') + '</li>';
+        }).join('') + '</ul>' : '<p class="faint sm">Nothing to link: this is what is missing.</p>') +
+        '<button type="button" class="btn quiet sm" data-act="orb-copy" data-i="' + i + '">' + icon('copy', 14) + 'Copy</button></div></div>';
+    }).join('');
+    const starters = list.map(function (o, i) { return asked.indexOf(i) >= 0 ? '' : '<button type="button" class="chip-btn" data-act="orb-ask" data-i="' + i + '">' + esc(o.q) + '</button>'; }).join('');
+    return '<div class="drawer-in"><div class="drawer-head"><div class="orb-title">' + rings('static') + '<div><h2 class="h3" id="orb-title">Ask Orb</h2><p class="faint sm">' + (scope === 'lead' ? 'Answers from this lead\'s brief and your company profile.' : 'Answers from Today and your company profile.') + '</p></div></div>' +
+      '<div class="row-actions">' + (asked.length ? '<button type="button" class="btn quiet sm" data-act="orb-clear">Clear</button>' : '') + '<button type="button" class="btn quiet sm" data-act="orb-close">Close</button></div></div>' +
+      '<div class="drawer-body" id="orb-body">' + (asked.length ? '' : '<p class="muted sm">Ask about a lead, what to do next, or how to word a message. Orb reads your saved work and never sends anything.</p>') + turns +
+      (S.orbThinking ? '<p class="busy-line sm">' + rings('spin') + 'Orb is thinking.</p>' : '') +
+      (starters ? '<div class="chips orb-starters">' + starters + '</div>' : '') + '</div>' +
+      '<form class="drawer-foot" data-form="orb"><label class="sr" for="orb-input">Ask a question</label><textarea id="orb-input" rows="2" placeholder="Ask a question"></textarea>' +
+      '<div class="orb-send"><p class="faint sm">Enter to ask. Shift and Enter for a new line.</p><button class="btn primary sm" type="submit">Ask</button></div></form></div>';
+  }
+  function paintOrb() {
+    const el = $('#orb');
+    const wide = window.matchMedia(WIDE).matches;
+    document.body.classList.toggle('orb-docked', S.orbOpen && wide);
+    if (!S.orbOpen) { el.classList.remove('open'); el.hidden = true; return; }
+    el.setAttribute('role', wide ? 'complementary' : 'dialog');
+    if (wide) el.removeAttribute('aria-modal'); else el.setAttribute('aria-modal', 'false');
+    const keepText = $('#orb-input') ? $('#orb-input').value : '';
+    el.innerHTML = orbHtml(); el.hidden = false;
+    if (keepText) $('#orb-input').value = keepText;
+    requestAnimationFrame(function () { el.classList.add('open'); const body = $('#orb-body'); if (body) body.scrollTop = body.scrollHeight; });
+  }
+  function openOrb() {
+    S.orbOpen = true; paintOrb();
+    const b = $('#orb [data-act="orb-ask"]') || $('#orb-input'); if (b) b.focus();
+  }
+  function closeOrb() { S.orbOpen = false; paintOrb(); const b = $('.ask-orb'); if (b) b.focus(); }
+  async function askOrb(i) {
+    const scope = orbScope();
+    if (S.orb[scope].indexOf(i) >= 0 || S.orbThinking) return;
+    S.orbThinking = true; paintOrb();
+    await wait(700);
+    S.orbThinking = false; S.orb[scope].push(i); paintOrb();
+  }
 
   // ---------- render ----------
   const VIEWS = { today: viewToday, discover: viewDiscover, leads: viewLeads, 'leads/maria': viewLead, 'accounts/harbour': viewAccount, pipeline: viewPipeline, week: viewWeek, guides: function () { return viewGuides(); }, settings: viewSettings };
@@ -570,7 +723,7 @@
     lastRoute = r;
     const stage = $('#stage'); const app = $('#app');
     if (r === 'welcome') {
-      if (stage.hidden) { stage.hidden = false; app.hidden = true; document.body.classList.add('on-stage'); window.OrbitStage.open(); }
+      if (stage.hidden) { stage.hidden = false; app.hidden = true; document.body.classList.add('on-stage'); S.orbOpen = false; paintOrb(); window.OrbitStage.open(); }
       document.title = 'Welcome to Orblo · Orblo sample';
       return;
     }
@@ -584,7 +737,7 @@
     $('#view').innerHTML = html;
     document.title = ($('#view h1') ? $('#view h1').textContent + ' · ' : '') + 'Orblo sample';
     if (keep) { const el = document.getElementById(keep.id); if (el) { el.focus(); try { el.setSelectionRange(keep.s, keep.e); } catch (e) { /* ignore */ } } }
-    if (changed) { window.scrollTo(0, 0); if (!keep) $('#view').focus({ preventScroll: true }); }
+    if (changed) { window.scrollTo(0, 0); if (!keep) $('#view').focus({ preventScroll: true }); if (S.orbOpen) paintOrb(); }
     paintTheme();
   }
 
@@ -605,26 +758,37 @@
     toast('Done looking. 3 worth your time, 3 left out with a reason.');
   }
   async function findPeople() {
-    S.people = 'searching'; render();
-    await wait(1600);
+    if (S.people !== 'none') return;
+    S.people = 'searching'; S.wf = 0; render();
+    for (let i = 0; i < D.WATERFALL.length; i++) { await wait(900); S.wf = i + 1; render(); }
     S.people = 'found'; render();
+    toast('Found Maria Lopez, the owner. Work email deliverable. Used ' + D.ENRICH_SUMMARY.credits + ' credits.');
   }
-  async function findEmail() {
-    S.email = 'looking'; S.wf = 0; render();
-    for (let i = 0; i < D.WATERFALL.length; i++) { await wait(1000); S.wf = i + 1; render(); }
-    S.email = 'found'; render();
-    toast('Work email found: deliverable. 1.75 credits.');
-  }
-  async function enrich() {
-    S.lead = 'enriching'; S.openSteps.enrich = true; S.logStep = 0; S.enriched = 0; render();
+  async function research() {
+    S.lead = 'enriching'; S.openSteps.research = true; S.logStep = 0; S.enriched = 0; render();
     for (let i = 0; i < D.RESEARCH_LOG.length; i++) { await wait(700); S.logStep = i + 1; if (i === D.RESEARCH_LOG.length - 1) S.enriched = D.SOURCES.length; render(); }
     S.lead = 'enriched'; render();
   }
-  async function brief() { S.lead = 'briefing'; S.openSteps.enrich = false; render(); await wait(1800); S.lead = 'briefed'; render(); }
+  async function brief() { S.lead = 'briefing'; S.openSteps.research = false; S.openSteps.brief = true; render(); await wait(1800); S.lead = 'briefed'; render(); }
   async function draft() { S.lead = 'drafting'; S.openSteps.brief = false; render(); await wait(1600); S.lead = 'drafted'; render(); }
-  function copyDraft() {
+  async function run(steps) {
+    if (S.busy) return;
+    S.busy = true;
+    try { for (let i = 0; i < steps.length; i++) await steps[i](); } finally { S.busy = false; render(); }
+  }
+  async function researchAndWrite() {
+    S.onePass = true;
+    const steps = [];
+    if (S.lead === 'added') steps.push(research);
+    if (ORDER.indexOf(S.lead) <= 3) steps.push(brief);
+    steps.push(draft);
+    await run(steps);
+    S.openSteps.research = false; S.openSteps.brief = false; render();
+    toast('The note is written. Check it, then copy it and send it yourself.');
+  }
+  function copyNote() {
     const d = S.drafts[S.tab];
-    const text = (d.subject ? 'Subject: ' + d.subject + '\n\n' : '') + d.body;
+    const text = (d.subject && S.tab === 'email' ? 'Subject: ' + d.subject + '\n\n' : '') + d.body;
     const done = function () { S.copied = true; render(); toast('Copied. Paste it into your own email and send it from there.'); };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, done); else done();
   }
@@ -645,7 +809,12 @@
   function onboarded() {
     S.onboarded = true;
     location.hash = '#/today';
-    toast('Your first good fits are saved. Next: Discover.');
+    toast('Your first companies are saved. Next: Discover.');
+  }
+  function goToSource(n) {
+    S.openSteps.research = true;
+    if (route() !== 'leads/maria') location.hash = '#/leads/maria'; else render();
+    setTimeout(function () { const el = document.getElementById('src-' + n); if (el) { el.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' }); el.focus({ preventScroll: true }); } }, 60);
   }
 
   // Jump to the start of a step, for deep links and screenshots: ?step=3
@@ -653,58 +822,89 @@
     S = fresh();
     if (n > 1) S.onboarded = true;
     if (n > 2) { S.look = 'done'; S.lookStep = D.LOOK_STEPS.length; S.found = D.FOUND.map(function (f) { return f.id; }); S.decisions.harbour = 'keep'; S.open = {}; }
-    if (n > 3) { S.people = 'found'; S.email = 'found'; S.wf = D.WATERFALL.length; S.lead = 'added'; }
-    if (n > 4) { S.lead = 'briefed'; S.logStep = D.RESEARCH_LOG.length; S.enriched = D.SOURCES.length; }
-    if (n > 5) { S.lead = 'drafted'; S.copied = true; S.sent = true; }
+    if (n > 3) { S.people = 'found'; S.wf = D.WATERFALL.length; S.lead = 'added'; }
+    if (n > 4) { S.lead = 'drafted'; S.logStep = D.RESEARCH_LOG.length; S.enriched = D.SOURCES.length; S.onePass = true; }
+    if (n > 5) { S.copied = true; S.sent = true; }
     if (n > 6) { S.dealStarted = true; S.nextConfirmed = true; S.deals.unshift(Object.assign({}, D.NEW_DEAL)); }
     if (n > 7) { S.won = true; S.deals[0].stage = 'won'; }
   }
 
   document.addEventListener('click', function (e) {
+    const c = e.target.closest('[data-cite]');
+    if (c) { e.preventDefault(); goToSource(c.getAttribute('data-cite')); return; }
     const t = e.target.closest('[data-act]');
-    if (!t) {
-      const c = e.target.closest('[data-cite]');
-      if (c) { S.openSteps.brief = true; }
-      return;
-    }
+    if (S.menu && !(t && /^(menu|redraft|switch|practice-open|try-line)$/.test(t.getAttribute('data-act')))) { S.menu = false; const m = $('#note-menu'); if (m) { m.hidden = true; const b = $('[data-act="menu"]'); if (b) b.setAttribute('aria-expanded', 'false'); } }
+    if (!t) return;
     const act = t.getAttribute('data-act');
     const id = t.getAttribute('data-id');
+    const name = id && D.FOUND.filter(function (f) { return f.id === id; })[0] ? D.FOUND.filter(function (f) { return f.id === id; })[0].name : '';
     switch (act) {
       case 'skip-content': e.preventDefault(); $('#view').focus(); break;
       case 'look': runLook(); break;
       case 'add-q': toast('In the real app you can write your own questions. Orblo asks them of every company.'); break;
-      case 'keep': S.decisions[id] = 'keep'; S.open[id] = false; render(); if (id === 'harbour') toast('Kept. Next: find the right person at Harbour Street Cafe.'); break;
-      case 'skip': S.decisions[id] = 'skip'; render(); break;
-      case 'undo': delete S.decisions[id]; render(); break;
+      case 'keep':
+        S.decisions[id] = 'keep'; S.open[id] = false; render();
+        toast('Kept ' + name + '.', [id === 'harbour' ? { label: 'Write the note', href: '#/accounts/harbour' } : { label: 'Write the note', act: 'sample-only' }, { label: 'Undo', act: 'undo', id: id }]);
+        break;
+      case 'skip': S.skipFor = id; render(); break;
+      case 'skip-cancel': S.skipFor = null; render(); break;
+      case 'skip-why': S.decisions[id] = 'skip'; S.skipFor = null; render(); toast('Skipped ' + name + '. We will not show them again.', [{ label: 'Undo', act: 'undo', id: id }]); break;
+      case 'undo': delete S.decisions[id]; hideToast(); render(); break;
       case 'more': S.open[id] = !S.open[id]; render(); break;
+      case 'sample-only': toast('In the sample, only Harbour Street Cafe has its own page.'); break;
+      case 'change-who': toast('In the real app this opens Who you\'re looking for. The sample keeps your answers.'); break;
+      case 'idea-save': S.ideas[id] = 'saved'; render(); toast('Saved as a second search. Nothing changed now.'); break;
+      case 'idea-use': toast('In the real app this becomes your search, and you can change it back. The sample keeps your answers.'); break;
+      case 'idea-gone': S.ideas[id] = 'gone'; render(); toast('Noted. Orblo will not suggest it again.'); break;
+      case 'not-now': toast('In the real app, Not now hides this until a day you pick.'); break;
       case 'people': findPeople(); break;
-      case 'email': findEmail(); break;
-      case 'email-other': toast('In the sample, only Maria is looked up. Each lookup costs credits, so Orblo asks before it runs one.'); break;
-      case 'add-lead': S.lead = 'added'; location.hash = '#/leads/maria'; break;
-      case 'enrich': enrich(); break;
-      case 'brief': brief(); break;
-      case 'draft': draft(); break;
-      case 'toggle': S.openSteps[t.getAttribute('data-step')] = !S.openSteps[t.getAttribute('data-step')]; render(); break;
-      case 'tab': S.tab = t.getAttribute('data-tab'); render(); break;
-      case 'redraft': S.drafts[S.tab] = JSON.parse(JSON.stringify(D.DRAFTS[S.tab])); S.copied = false; render(); toast('Written again from the brief.'); break;
+      case 'email-other': toast('In the sample, only Maria is looked up. Each lookup can use a credit, so Orblo asks before it runs one.'); break;
+      case 'add-lead': S.lead = 'added'; location.hash = '#/leads/maria'; toast('Saved Maria Lopez as a lead.'); break;
+      case 'one-pass': researchAndWrite(); break;
+      case 'research': run([research]); break;
+      case 'brief': run([brief]); break;
+      case 'draft': run([draft]); break;
+      case 'menu': S.menu = !S.menu; { const m = $('#note-menu'); m.hidden = !S.menu; t.setAttribute('aria-expanded', String(S.menu)); if (S.menu) m.querySelector('button').focus(); } break;
+      case 'redraft': S.menu = false; S.drafts[S.tab] = JSON.parse(JSON.stringify(D.DRAFTS[S.tab])); S.copied = false; render(); toast('Written again from the brief.'); break;
+      case 'switch': S.menu = false; S.tab = S.tab === 'email' ? 'dm' : 'email'; S.copied = false; render(); toast(S.tab === 'dm' ? 'Now a direct message. You paste it into the app you use to message them.' : 'Back to email.'); break;
+      case 'practice-open': S.menu = false; S.practiceOpen = true; S.folds.practice = true; render(); { const p = $('#practice'); if (p) p.querySelector('summary').focus(); } break;
       case 'try-line': {
+        S.menu = false;
         const d = S.drafts[S.tab];
         if (d.body.indexOf(D.TRY_LINE) < 0) d.body = d.body.replace('first week be useful?', 'first week be useful? ' + D.TRY_LINE);
         S.copied = false; render(); toast('Added a meeting ask. See what the checks say.'); break;
       }
-      case 'copy': copyDraft(); break;
-      case 'sent': S.sent = true; S.lead = 'drafted'; render(); toast('Marked as sent by you. The next morning, Maria replies.'); break;
+      case 'copy': copyNote(); break;
+      case 'sent': S.sent = true; S.lead = 'drafted'; render(); toast('Marked Contacted. In the sample, Maria replies the next morning.', [{ label: 'Go to Today', href: '#/today' }]); break;
       case 'mood': S.practice = { mood: t.getAttribute('data-mood'), answer: '', noticed: null }; render(); break;
       case 'practice-check': S.practice.noticed = lookAtAnswer(); render(); break;
-      case 'confirm-next': S.nextConfirmed = true; render(); toast('Next step saved on Maria\'s record, due Nov 14.'); break;
+      case 'confirm-next': S.nextConfirmed = true; render(); toast('Next step saved on Maria\'s record, due ' + niceDate(D.REPLY.nextDue) + '.'); break;
       case 'change-next': toast('In the real app you can edit the step and its day. The sample keeps the suggestion.'); break;
       case 'deal': startDeal(); break;
-      case 'orb': openOrb(); break;
+      case 'orb': if (S.orbOpen) { const b = $('#orb [data-act="orb-ask"]') || $('#orb-input'); if (b) b.focus(); } else openOrb(); break;
       case 'orb-close': closeOrb(); break;
-      case 'orb-ask': S.orbAsked.push(Number(t.getAttribute('data-i'))); $('#orb').innerHTML = orbHtml(); break;
+      case 'orb-ask': askOrb(Number(t.getAttribute('data-i'))); break;
+      case 'orb-clear': S.orb[orbScope()] = []; paintOrb(); $('#orb-input').focus(); break;
+      case 'orb-src': goToSource(t.getAttribute('data-n')); if (!window.matchMedia(WIDE).matches) closeOrb(); break;
+      case 'orb-copy': {
+        const o = orbItem(orbScope(), Number(t.getAttribute('data-i')));
+        const done = function () { toast('Copied.'); };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(o.a).then(done, done); else done();
+        break;
+      }
       case 'theme': setTheme(t.getAttribute('data-theme')); break;
-      case 'reset': S = fresh(); window.OrbitStage.restart(); location.hash = '#/welcome'; render(); break;
+      case 'reset': S = fresh(); paintOrb(); hideToast(); window.OrbitStage.restart(); location.hash = '#/welcome'; render(); break;
     }
+  });
+  document.addEventListener('submit', function (e) {
+    if (!e.target.matches('[data-form="orb"]')) return;
+    e.preventDefault();
+    const input = $('#orb-input'); const q = input.value.trim();
+    if (!q) return;
+    const list = D.ORB[orbScope()];
+    const hit = list.findIndex(function (o) { return o.q.toLowerCase().replace(/[?.]/g, '') === q.toLowerCase().replace(/[?.]/g, ''); });
+    input.value = '';
+    if (hit >= 0) askOrb(hit); else toast('In the sample, Orb answers the starter questions. The real Orb reads your saved work and answers any question.');
   });
   document.addEventListener('change', function (e) {
     const t = e.target;
@@ -718,15 +918,29 @@
       S.copied = false;
       const c = checksHtml();
       $('#checks').innerHTML = c.html;
-      $('#wc').textContent = words(d.body) + ' words';
-      $('#opens').innerHTML = c.cited ? 'Opens with a cited fact' + cite(1) + ': "' + esc(D.SOURCES[0].excerpt.split('. ')[0]) + '."' : 'No cited fact left in this version.';
+      $('#wc').textContent = wordLine(d);
+      $('#opens').innerHTML = opensLine(c.cited);
       const btn = $('#copy-btn');
-      if (btn) { btn.disabled = c.blocked; }
+      if (btn) { btn.disabled = c.blocked; btn.lastChild.textContent = 'Copy note'; }
       const why = $('#blocked-why'); if (why) why.hidden = !c.blocked;
     }
     if (t.id === 'practice-answer') S.practice.answer = t.value;
   });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('#orb').hidden) closeOrb(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'orb-input') { e.preventDefault(); e.target.form.requestSubmit(); return; }
+    if (e.key !== 'Escape') return;
+    if (S.menu) { S.menu = false; const m = $('#note-menu'); if (m) m.hidden = true; const b = $('[data-act="menu"]'); if (b) { b.setAttribute('aria-expanded', 'false'); b.focus(); } return; }
+    if (S.orbOpen && !window.matchMedia(WIDE).matches) closeOrb();
+  });
+  // A part the person opens or closes by hand stays that way when the page redraws.
+  document.addEventListener('toggle', function (e) {
+    const d = e.target;
+    if (!d.id || !d.isConnected || d.tagName !== 'DETAILS') return;
+    if (d.id === 'fold-research') S.openSteps.research = d.open;
+    else if (d.id === 'fold-brief') S.openSteps.brief = d.open;
+    else S.folds[d.id] = d.open;
+  }, true);
+  if (window.matchMedia) window.matchMedia(WIDE).addEventListener('change', function () { if (S.orbOpen) paintOrb(); });
 
   // ---------- theme ----------
   function effective() {
