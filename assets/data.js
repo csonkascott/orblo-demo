@@ -13,59 +13,142 @@ window.OB = (function () {
 
   // ---------- Onboarding: what Orb reads, asks and finds ----------
   // Choices marked site came from the sample site. They are marked, never picked for you.
+  // What can go wrong for each type of business, and the changes that mean good timing, as the app lists them. The words
+  // in `about` are never shown: they only decide which problems sit closest to what you sell.
+  const BANKS = {
+    cafes: {
+      pains: [
+        { label: 'A machine or a fridge breaks in the middle of a rush', about: 'repair breakdown maintenance servicing' },
+        { label: 'We\'re short on staff at busy times' }, { label: 'Weekdays are slow and weekends are packed' }, { label: 'Food costs keep going up' },
+        { label: 'Online orders and bookings are hard to keep up with' }, { label: 'There\'s no time for anything but service' }
+      ],
+      signals: [
+        { label: 'Opening a new location', want: 'new_location', seen: 'their own site, permits and map listings' }, { label: 'Hiring a baker or kitchen staff', want: 'hiring', seen: 'job posts' },
+        { label: 'New menu or brunch launch', seen: 'their own site' }, { label: 'Listed for a local market or event', seen: 'event pages' },
+        { label: 'New owner or reopening', seen: 'business registries and their own site' }, { label: 'Extended hours', seen: 'map listings and their own site' }
+      ]
+    },
+    retail: {
+      pains: [
+        { label: 'Stock sits on the shelf too long' }, { label: 'We run out of our best sellers' }, { label: 'Fewer people walk in than before' },
+        { label: 'Our online store is hard to keep up' }, { label: 'Counting stock takes whole evenings' }, { label: 'Orders from suppliers come late' }, { label: 'Staff leave before they learn the shop' }
+      ],
+      signals: [
+        { label: 'Opening a new location', want: 'new_location', seen: 'their own site, permits and map listings' }, { label: 'New line or seasonal collection', want: 'launched', seen: 'their own site' },
+        { label: 'Hiring shop staff', want: 'hiring', seen: 'job posts' }, { label: 'New owner or reopening', seen: 'business registries and their own site' }, { label: 'Listed for a local market or pop up', seen: 'event pages' }
+      ]
+    },
+    clinics: {
+      pains: [
+        { label: 'Patients don\'t show up' }, { label: 'The front desk is on the phone all day' }, { label: 'Equipment is down and patients wait', about: 'repair downtime' },
+        { label: 'Hard to fill cancelled slots' }, { label: 'Hard to hire and keep front desk staff' }, { label: 'New patients are slow to find us' }, { label: 'The waiting room backs up' }
+      ],
+      signals: [
+        { label: 'Opening a new clinic', want: 'new_location', seen: 'their own site, permits and map listings' }, { label: 'Hiring a practitioner or staff', want: 'hiring', seen: 'job posts' },
+        { label: 'Extended hours', seen: 'map listings and their own site' }, { label: 'Listed for a community event', seen: 'event pages' }, { label: 'New owner or reopening', seen: 'business registries and their own site' }
+      ]
+    },
+    offices: {
+      pains: [
+        { label: 'Chasing clients for documents' }, { label: 'Billing gets sent late' }, { label: 'Busy season swamps the team' },
+        { label: 'Files are still on paper' }, { label: 'Client emails pile up' }, { label: 'New clients take too long to set up' }, { label: 'Deadlines get tight' }
+      ],
+      signals: [
+        { label: 'Opening a new office', want: 'new_location', seen: 'their own site, permits and map listings' }, { label: 'Hiring a new partner or staff', want: 'hiring', seen: 'job posts' },
+        { label: 'New owner or merged firm', seen: 'business registries and their own site' }, { label: 'Hosting a seminar or event', seen: 'event pages' }, { label: 'Launched a new service area', want: 'launched', seen: 'their own site' }
+      ]
+    },
+    hospitality: {
+      pains: [
+        { label: 'Rooms sit empty midweek' }, { label: 'Booking sites take a big cut of each stay' }, { label: 'Event enquiries wait days for a quote' },
+        { label: 'We\'re short on staff at busy times' }, { label: 'Guests book and then don\'t show up' }, { label: 'Last minute changes throw off an event' }, { label: 'Rooms aren\'t ready when guests arrive' }
+      ],
+      signals: [
+        { label: 'Opening a new venue or adding rooms', want: 'new_location', seen: 'their own site, permits and map listings' }, { label: 'Hiring front desk or event staff', want: 'hiring', seen: 'job posts' },
+        { label: 'New menu or event packages', seen: 'their own site' }, { label: 'Listed at a wedding or trade show', seen: 'event pages' }, { label: 'New owner or reopening after a refit', seen: 'business registries and their own site' }
+      ]
+    },
+    studios: {
+      pains: [
+        { label: 'Clients book and don\'t show up' }, { label: 'Classes run with empty spots' }, { label: 'Members sign up, then stop coming' },
+        { label: 'We miss calls and messages during sessions' }, { label: 'The staff schedule changes every week' }, { label: 'Membership payments fail and we chase them' }, { label: 'We run out of products we use and sell' }
+      ],
+      signals: [
+        { label: 'Opening a new location', want: 'new_location', seen: 'their own site, permits and map listings' }, { label: 'Hiring a trainer, stylist or instructor', want: 'hiring', seen: 'job posts' },
+        { label: 'New class or service on their site', want: 'launched', seen: 'their own site' }, { label: 'Listed at a local fair or open day', seen: 'event pages' }, { label: 'New owner or new name', seen: 'business registries and their own site' }
+      ]
+    },
+    general: {
+      pains: [
+        { label: 'It takes too long today' }, { label: 'It costs more than it should' }, { label: 'The quality is up and down' }, { label: 'Hard to find someone reliable' },
+        { label: 'There are too many steps' }, { label: 'Things get missed' }, { label: 'There\'s no time to fix it' }
+      ],
+      signals: [
+        { label: 'Opening a new location', want: 'new_location', seen: 'their own site, permits and map listings' }, { label: 'Hiring new staff', want: 'hiring', seen: 'job posts' }, { label: 'New website', seen: 'their own site' },
+        { label: 'Launched something new', want: 'launched', seen: 'their own site' }, { label: 'New owner or reopening', seen: 'business registries and their own site' }, { label: 'Listed for a local event', seen: 'event pages' }
+      ]
+    }
+  };
   const ONBOARD = {
     title: 'Let\'s find your first customers',
     sub: 'About 3 minutes. Only 2 answers are required, and you can skip the rest.',
-    readLog: ['> reading your homepage', 'read: cremaworks.example/', 'read: /services', 'read: /about', 'found: 3 lines about your business'],
-    offer: 'Espresso machine servicing and repair for cafes',
+    readLog: ['> reading your site', 'read: ' + ME.site, 'found: 3 lines about your business'],
+    offer: ME.offer,
+    kinds: [
+      { id: 'supply', label: 'Something I make or supply', detail: 'Food, goods, parts, materials', example: 'fresh pastries delivered each morning to cafes' },
+      { id: 'service', label: 'A service I do for them', detail: 'Repairs, cleaning, design, bookkeeping', example: 'espresso machine repair for cafes' },
+      { id: 'software', label: 'Software or an app', detail: 'A tool they sign in to and use', example: 'route planning software for small fleets' },
+      { id: 'lessons', label: 'Lessons, coaching or classes', detail: 'Teaching, training, workshops', example: 'barista training for new cafe staff' },
+      { id: 'other', label: 'Something else', detail: 'Anything that doesn\'t fit above', example: 'weekly bookkeeping for small shops' }
+    ],
     buyers: [
       { id: 'businesses', label: 'Businesses', detail: 'Shops, offices, clinics, companies', site: true },
       { id: 'people', label: 'People and households', detail: 'Individuals buying for themselves' },
       { id: 'both', label: 'Both', detail: 'A mix of the two' }
     ],
     industries: [
-      { label: 'Restaurants and cafes', site: true },
-      { label: 'Hotels, venues and events' },
-      { label: 'Shops and retail' },
-      { label: 'Gyms, salons and studios' },
-      { label: 'Clinics and dental offices' },
-      { label: 'Law, accounting and other offices' }
+      { id: 'cafes', label: 'Restaurants and cafes', says: 'restaurants and cafes', site: { quote: 'Most of our customers are independent cafes and bakeries in Vancouver.', from: 'cremaworks.example/about' } },
+      { id: 'retail', label: 'Shops and retail', says: 'retail shops' },
+      { id: 'clinics', label: 'Clinics and dental offices', says: 'dental clinics' },
+      { id: 'offices', label: 'Law, accounting and other offices', says: 'law and accounting offices' },
+      { id: 'hospitality', label: 'Hotels, venues and events', says: 'hotels and event venues' },
+      { id: 'studios', label: 'Gyms, salons and studios', says: 'gyms and salons' }
     ],
+    banks: BANKS,
+    // The problem the sample site itself talks about, and lines Orblo writes for what the sample sells.
+    painSite: { label: 'A machine or a fridge breaks in the middle of a rush', quote: 'We service and repair espresso machines for independent cafes.', from: 'cremaworks.example/services' },
+    suggested: ['Our espresso machine goes down in the morning rush', 'The coffee tastes different from one day to the next', 'We wait days for a repair person to come out'],
     where: [
-      { label: 'Near me', detail: 'Vancouver, from your site', site: true, says: 'Vancouver and a short drive around it' },
-      { label: 'A few cities, provinces or states', says: 'A few cities you name' },
-      { label: 'All of the United States and Canada', says: 'Anywhere in the United States and Canada' }
+      { id: 'near', label: 'Near me', site: true },
+      { id: 'places', label: 'A few cities, provinces or states' },
+      { id: 'all', label: 'All of the United States and Canada' },
+      { id: 'us', label: 'United States only', says: 'In the United States' },
+      { id: 'ca', label: 'Canada only', says: 'In Canada' }
     ],
-    signals: [
-      { label: 'Opening a new location', site: true },
-      { label: 'New menu or brunch launch' },
-      { label: 'Hiring a baker or kitchen staff' },
-      { label: 'New owner or reopening' },
-      { label: 'Extended hours' },
-      { label: 'Not sure, show me any recent change' }
-    ],
+    town: 'Vancouver', km: 40,
     // Quoted from the sample site on the review screen. Each line says where it came from.
     quoted: [
       { k: 'What you sell', v: 'Espresso machine servicing and repair', from: 'cremaworks.example/services', quote: 'We service and repair espresso machines for independent cafes.' },
       { k: 'Who buys it', v: 'Independent cafes and bakeries', from: 'cremaworks.example/about', quote: 'Most of our customers are independent cafes and bakeries in Vancouver.' },
       { k: 'Good timing', v: 'A second site opening', from: 'cremaworks.example/about', quote: 'Most of our customers call us the week a second site opens.' }
     ],
-    buildLog: ['> saving who to look for', '> looking for good fits', 'read: 14 public pages', 'found: 3 fits with dated reasons', '> writing the first brief'],
-    // What the build screen lists, and when each part turns Ready (in steps of the build).
+    // What the build screen lists, and the word each part carries. `at` is the step of the build that makes it ready.
     built: [
       { name: 'Your company', sub: 'Saved to your company profile', at: 0 },
       { name: 'Your voice', sub: 'Defaults for now, change them any time', at: 0 },
       { name: 'Who to look for', sub: 'Your saved search', at: 1 },
       { name: 'Pipeline', sub: 'Your deals live here', at: 0 },
-      { name: 'First companies', sub: 'Your first look, it keeps going after this', at: 2 },
-      { name: 'First brief', sub: 'Written for the first strong fit', at: 3, wait: 'Waits for a strong fit' },
+      { name: 'First companies', sub: 'Your first look, it keeps going after this', at: 3, live: 2 },
+      { name: 'First brief', sub: 'Written for the first strong fit', waits: 'Waits for a strong fit' },
       { name: 'Coach', sub: 'Keeps your goal in view', at: 0 }
     ],
+    buildSteps: ['Your company, your voice, who to look for', 'Your pipeline and your coach', 'Your first companies, and the look keeps going after this', 'Your first brief waits for a strong fit'],
     // What the onboarding writes into About you. Each line says where it came from.
     learned: [
       { k: 'You sell', v: 'Espresso machine servicing and repair for cafes', from: 'From your site, cremaworks.example/services' },
       { k: 'Who buys it', v: 'Businesses: restaurants and cafes', from: 'Your pick. Your site mentions cafes' },
-      { k: 'Where', v: 'Vancouver and a short drive around it', from: 'Your pick' },
+      { k: 'What they need', v: 'A machine or a fridge breaks in the middle of a rush', from: 'Your pick. Your site talks about repairs' },
+      { k: 'Where', v: 'Near Vancouver, within 40 km', from: 'Your pick' },
       { k: 'Good timing', v: 'Opening a new location', from: 'Your pick. Your site says "most of our customers call us the week a second site opens"' }
     ]
   };
@@ -184,7 +267,7 @@ window.OB = (function () {
     dm: {
       label: 'Direct message', switchTo: 'Switch to email',
       subject: '',
-      body: 'Hi Maria, I saw your second cafe opens on Main Street this month. I service espresso machines in Mount Pleasant. Would a free check during your first week be useful?',
+      body: 'Hi Maria, I saw your second cafe opens on Main Street this month. I service espresso machines in Mount Pleasant, so I could have yours set right before your new team opens. Would a free check that week be useful?',
       fact: 'second cafe opens on Main Street'
     }
   };
